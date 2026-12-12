@@ -1,0 +1,17 @@
+.gradle/
+.idea/
+.kotlin/
+**/build/
+local.properties
+*.jks
+*.keystore
+dist/
+__pycache__/
+*.apk
+*.aab
+*.log
+*.sqlite*
+*.db
+.env
+.env.*
+/tools/wheels/
