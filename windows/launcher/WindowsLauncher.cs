@@ -117,7 +117,8 @@ internal sealed class DesktopWindow : Form
     {
         service = new DesktopService(project);
         profileDirectory = Path.Combine(project, "data", "desktop-profile");
-        browserDirectory = service.IsPortable ? Path.Combine(project, "runtime", "webview2") : null;
+        string fixedRuntime = Path.Combine(project, "runtime", "webview2");
+        browserDirectory = service.IsPortable && Directory.Exists(fixedRuntime) ? fixedRuntime : null;
         appearance = new WindowAppearance(Path.Combine(project, "data", "desktop-theme.txt"));
         Text = WindowsLauncher.Title;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -152,7 +153,7 @@ internal sealed class DesktopWindow : Form
         Shown -= StartDesktop;
         try
         {
-            if (service.IsPortable && !File.Exists(Path.Combine(browserDirectory, "msedgewebview2.exe")))
+            if (browserDirectory != null && !File.Exists(Path.Combine(browserDirectory, "msedgewebview2.exe")))
                 throw new InvalidOperationException("便携版的 WebView2 文件缺失，请重新完整解压。");
             CoreWebView2Environment.GetAvailableBrowserVersionString(browserDirectory);
             var environment = await CoreWebView2Environment.CreateAsync(browserDirectory, profileDirectory);
@@ -209,7 +210,8 @@ internal sealed class DesktopWindow : Form
         }
         catch (WebView2RuntimeNotFoundException)
         {
-            StartupError("找不到 Microsoft Edge WebView2 Runtime。安装该组件后即可启动桌面窗口。");
+            StartupError("找不到 Microsoft Edge WebView2 Runtime。是否打开微软下载页面？安装后请重新启动 Media Collector。",
+                "https://developer.microsoft.com/microsoft-edge/webview2/#download-section");
         }
         catch (Exception error)
         {
@@ -350,11 +352,13 @@ internal sealed class DesktopWindow : Form
         await EnsureServiceAsync(true);
     }
 
-    private void StartupError(string message)
+    private void StartupError(string message, string helpUrl = null)
     {
         Opacity = 1;
         ShowWindow();
-        MessageBox.Show(this, message, WindowsLauncher.Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        var buttons = helpUrl == null ? MessageBoxButtons.OK : MessageBoxButtons.YesNo;
+        var choice = MessageBox.Show(this, message, WindowsLauncher.Title, buttons, MessageBoxIcon.Error);
+        if (choice == DialogResult.Yes) OpenInBrowser(helpUrl);
         exiting = true;
         Close();
     }
@@ -365,13 +369,18 @@ internal sealed class DesktopWindow : Form
         Uri link;
         if (!args.IsUserInitiated || !Uri.TryCreate(args.Uri, UriKind.Absolute, out link) ||
             (link.Scheme != Uri.UriSchemeHttps && link.Scheme != Uri.UriSchemeHttp)) return;
+        OpenInBrowser(link.AbsoluteUri);
+    }
+
+    private void OpenInBrowser(string url)
+    {
         try
         {
-            using (Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true })) { }
+            using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { }
         }
         catch (Win32Exception)
         {
-            MessageBox.Show(this, "无法用默认浏览器打开原始链接。", WindowsLauncher.Title);
+            MessageBox.Show(this, "无法用默认浏览器打开链接。", WindowsLauncher.Title);
         }
     }
 

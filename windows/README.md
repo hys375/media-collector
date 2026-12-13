@@ -32,7 +32,7 @@ Media Collector 是面向 Windows 10/11 的本地媒体提取工具，提供「�
 powershell -NoProfile -ExecutionPolicy Bypass -File .\launcher\portable.ps1
 ```
 
-构建脚本下载固定版本的 Python 和 WebView2 运行时并校验哈希，输出 ZIP 到脚本显示的路径。依赖出处和发布说明见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+加上 `-Lite` 可构建轻量版。轻量版使用系统的 WebView2，完整版随包提供固定版本的 WebView2。两版均附带 Python、yt-dlp、FFmpeg 和 ffprobe。输出 ZIP 到脚本显示的路径。依赖出处和发布说明见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
 ## 使用
 

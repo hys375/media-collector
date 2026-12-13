@@ -7,15 +7,20 @@
   <title>Media Collector</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
   <script src="/assets/theme.js?v=startup-anchor"></script>
-  <link rel="stylesheet" href="/assets/style.css?v=local-video">
+  <link rel="stylesheet" href="/assets/style.css?v=inline-brand">
   <script defer src="/assets/app.js?v=local-video"></script>
 </head>
 <body>
   <div id="desktop-loading" role="status">
-    <img src="/assets/icon.svg" alt="" width="64" height="64">
+    <svg aria-hidden="true" width="64" height="64"><use href="#i-brand"/></svg>
     <span>正在加载…</span>
   </div>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-brand" viewBox="0 0 48 48">
+  <path fill="#FDEAF1" d="M12,0H36Q48,0 48,12V36Q48,48 36,48H12Q0,48 0,36V12Q0,0 12,0Z"/>
+  <path fill="none" stroke="#DC4D82" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"
+        d="M13,18H35Q39,18 39,22V31Q39,36 34,36H14Q9,36 9,31V22Q9,18 13,18ZM15,12L22,18M33,12L26,18M18,25V28M30,25V28"/>
+    </symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM9 21v-7h6v7"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></symbol>
@@ -40,7 +45,7 @@
 
   <aside class="sidebar">
     <a class="brand" href="#home" aria-label="Media Collector 首页">
-      <span class="brand-icon"><img src="/assets/icon.svg" alt="" width="38" height="38"></span>
+      <span class="brand-icon"><svg aria-hidden="true" width="38" height="38"><use href="#i-brand"/></svg></span>
       <span><strong>Media Collector</strong><small>本地媒体提取</small></span>
     </a>
     <nav aria-label="主导航">
