@@ -37,13 +37,13 @@
 
 成品发布在 [Releases](https://github.com/hys375/media-collector/releases)，请选择对应系统的版本。
 
-| 平台 | 版本 | 系统要求 | 安装方式 |
-| --- | --- | --- | --- |
-| Windows | 1.3.6 | Windows 10/11 x64 | 下载 Setup 安装包按中文向导安装，或下载完整版 ZIP 完整解压后运行 `Media Collector.exe` |
-| Android | 1.3.6 | Android 10 或更新版本，支持 `arm64-v8a` 与 `x86_64` | 下载 APK，在设备上打开安装 |
+| 平台 | 系统要求 | 安装方式 |
+| --- | --- | --- |
+| Windows | Windows 10/11 x64 | 下载 Setup 安装包按中文向导安装，或下载完整版 ZIP 完整解压后运行 `Media Collector.exe` |
+| Android | Android 10 或更新版本，支持 `arm64-v8a` 与 `x86_64` | 下载 APK，在设备上打开安装 |
 
-- **Windows**：成品包含两个版本。`Media Collector 1.3.6 - Windows Setup.exe` 是安装版，使用简体中文安装向导，默认按当前用户安装到 `%LOCALAPPDATA%\Programs\Media Collector`，无需管理员权限。它复用系统已有的 Microsoft Edge WebView2 Runtime；未检测到时会尝试联网下载并安装，因此首次安装需要网络。`Media Collector 1.3.6 - Windows 完整版 x64.zip` 是完整版，已内含 Python 运行时、WebView2 Fixed Runtime、FFmpeg 与 yt-dlp，无需另装 WebView2，完整解压到可写的本地目录后即可离线运行。两个版本都可以从开始菜单（或解压目录）或可选的桌面快捷方式启动。点窗口右上角的 × 会收起到系统托盘，下载不会中断；需要彻底退出时，在托盘图标上右键选择「退出」。如果仍在下载，退出前会再次确认。
-- **Android**：若系统提示来源权限，请在提示中允许当前文件管理器安装应用。Android 13 及以上首次下载时会询问通知权限，允许后可以在通知栏查看任务进度或取消下载。安装其他密钥签名的同包名 APK 前，需要先卸载旧版本。
+- **Windows**：成品包含两个版本。完整版含 Python 、WebView2 Fixed Runtime、FFmpeg 与 yt-dlp，无需另装 WebView2，完整解压到可写的本地目录后即可离线运行，但是所需空间较大。便携版则没有WebView2，占用空间小，推荐下载便携版。
+- **Android**：若系统提示来源权限，请在提示中允许当前文件管理器安装应用。Android 13 及以上首次下载时会询问通知权限，允许后可以在通知栏查看任务进度或取消下载。
 
 ## 使用
 
