@@ -8,6 +8,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 enum class Stage(val label: String) {
@@ -40,7 +42,8 @@ data class DownloadTask(
     val pendingUri: String = "",
     val created: Long = System.currentTimeMillis(),
     val finished: Long? = null,
-    val error: String = ""
+    val error: String = "",
+    val attempt: Int = 1
 ) {
     val state get() = Stage.valueOf(stage)
     val audio get() = output != "mp4"
@@ -86,24 +89,26 @@ interface CollectorDao {
     @Query("SELECT * FROM download_tasks WHERE pendingUri != ''") suspend fun pendingFiles(): List<DownloadTask>
     @Insert suspend fun enqueue(items: List<DownloadTask>)
 
-    @Query("UPDATE download_tasks SET stage='inspecting' WHERE id=:id AND stage='waiting'") suspend fun claim(id: String): Int
-    @Query("UPDATE download_tasks SET title=:title,author=:author,videoId=:videoId,platform=:platform,coverPath=:cover WHERE id=:id")
-    suspend fun identify(id: String, title: String, author: String, videoId: String, platform: String, cover: String)
+    @Query("UPDATE download_tasks SET stage='inspecting' WHERE id=:id AND attempt=:attempt AND stage='waiting'")
+    suspend fun claim(id: String, attempt: Int): Int
+    @Query("UPDATE download_tasks SET title=:title,author=:author,videoId=:videoId,platform=:platform,coverPath=:cover WHERE id=:id AND attempt=:attempt")
+    suspend fun identify(id: String, attempt: Int, title: String, author: String, videoId: String, platform: String, cover: String): Int
 
-    @Query("UPDATE download_tasks SET stage=:stage,progress=:progress,speed=:speed,eta=:eta,bytes=:bytes WHERE id=:id AND stage IN ('inspecting','downloading','processing')")
-    suspend fun update(id: String, stage: String, progress: Float?, speed: Long?, eta: Long?, bytes: Long?): Int
+    @Query("UPDATE download_tasks SET stage=:stage,progress=:progress,speed=:speed,eta=:eta,bytes=:bytes WHERE id=:id AND attempt=:attempt AND stage IN ('inspecting','downloading','processing')")
+    suspend fun update(id: String, attempt: Int, stage: String, progress: Float?, speed: Long?, eta: Long?, bytes: Long?): Int
 
-    @Query("UPDATE download_tasks SET pendingUri=:uri WHERE id=:id") suspend fun pending(id: String, uri: String)
-    @Query("UPDATE download_tasks SET stage='completed',progress=1.0,speed=NULL,eta=NULL,bytes=:bytes,outputUri=:uri,pendingUri='',finished=:whenMs WHERE id=:id AND stage='processing'")
-    suspend fun finish(id: String, uri: String, bytes: Long, whenMs: Long): Int
+    @Query("UPDATE download_tasks SET pendingUri=:uri WHERE id=:id AND attempt=:attempt")
+    suspend fun pending(id: String, attempt: Int, uri: String): Int
+    @Query("UPDATE download_tasks SET stage='completed',progress=1.0,speed=NULL,eta=NULL,bytes=:bytes,outputUri=:uri,pendingUri='',finished=:whenMs WHERE id=:id AND attempt=:attempt AND stage='processing'")
+    suspend fun finish(id: String, attempt: Int, uri: String, bytes: Long, whenMs: Long): Int
 
-    @Query("UPDATE download_tasks SET stage=:next,error=:message,finished=:whenMs,speed=NULL,eta=NULL WHERE id=:id AND stage IN ('waiting','inspecting','downloading','processing')")
-    suspend fun stop(id: String, next: String, message: String, whenMs: Long): Int
+    @Query("UPDATE download_tasks SET stage=:next,error=:message,finished=:whenMs,speed=NULL,eta=NULL WHERE id=:id AND attempt=:attempt AND stage IN ('waiting','inspecting','downloading','processing')")
+    suspend fun stop(id: String, attempt: Int, next: String, message: String, whenMs: Long): Int
 
     @Query("UPDATE download_tasks SET stage='interrupted',speed=NULL,eta=NULL,error='下载已中断，可以重试。',finished=:whenMs WHERE stage IN ('waiting','inspecting','downloading','processing')")
     suspend fun interrupt(whenMs: Long)
 
-    @Query("UPDATE download_tasks SET stage='waiting',progress=NULL,speed=NULL,eta=NULL,bytes=NULL,error='',finished=NULL WHERE id=:id AND pendingUri='' AND stage IN ('failed','interrupted','cancelled')")
+    @Query("UPDATE download_tasks SET attempt=attempt+1,stage='waiting',progress=NULL,speed=NULL,eta=NULL,bytes=NULL,error='',finished=NULL WHERE id=:id AND pendingUri='' AND stage IN ('failed','interrupted','cancelled')")
     suspend fun retry(id: String): Int
 
     @Query("DELETE FROM download_tasks WHERE id=:id AND pendingUri='' AND stage IN ('completed','failed','cancelled','interrupted')")
@@ -118,7 +123,15 @@ interface CollectorDao {
     @Upsert suspend fun save(settings: Settings)
 }
 
-@Database(entities = [DownloadTask::class, MediaItem::class, Settings::class], version = 1, exportSchema = true)
+@Database(entities = [DownloadTask::class, MediaItem::class, Settings::class], version = 2, exportSchema = true)
 abstract class CollectorDatabase : RoomDatabase() {
     abstract fun dao(): CollectorDao
+
+    companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+    }
 }

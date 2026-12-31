@@ -1,7 +1,6 @@
 param(
     [string]$BuildDirectory,
-    [string]$BuildPython,
-    [switch]$Lite
+    [string]$BuildPython
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,19 +45,17 @@ Get-ChildItem -LiteralPath $dependencies | Where-Object Name -ne 'bin' | ForEach
     Move-Item -LiteralPath $_.FullName -Destination $installedPackages
 }
 
-if (-not $Lite) {
-    $webViewVersion = '158.0.4370.61'
-    $webViewArchive = "Microsoft.WebView2.FixedVersionRuntime.$webViewVersion.x64.cab"
-    $webViewCab = Get-VerifiedPackage $webViewArchive "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/fb04cb1e-4719-4b6d-adbd-c0733f160944/$webViewArchive" `
-        '46F5D06FA2D0709513F0E92DF5ECE1D95ACD22B2748BB17385BD35E8B0514567'
-    $webViewFiles = Join-Path $release 'webview-cab'
-    New-Item -ItemType Directory -Path $webViewFiles | Out-Null
-    & expand.exe -F:* $webViewCab $webViewFiles | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Could not extract the fixed WebView2 runtime.' }
-    $fixedRuntime = Join-Path $webViewFiles ([IO.Path]::GetFileNameWithoutExtension($webViewArchive))
-    if (-not (Test-Path -LiteralPath (Join-Path $fixedRuntime 'msedgewebview2.exe'))) { throw 'Missing WebView2 executable.' }
-    Move-Item -LiteralPath $fixedRuntime -Destination (Join-Path $app 'runtime/webview2')
-}
+$webViewVersion = '158.0.4370.61'
+$webViewArchive = "Microsoft.WebView2.FixedVersionRuntime.$webViewVersion.x64.cab"
+$webViewCab = Get-VerifiedPackage $webViewArchive "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/fb04cb1e-4719-4b6d-adbd-c0733f160944/$webViewArchive" `
+    '46F5D06FA2D0709513F0E92DF5ECE1D95ACD22B2748BB17385BD35E8B0514567'
+$webViewFiles = Join-Path $release 'webview-cab'
+New-Item -ItemType Directory -Path $webViewFiles | Out-Null
+& expand.exe -F:* $webViewCab $webViewFiles | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not extract the fixed WebView2 runtime.' }
+$fixedRuntime = Join-Path $webViewFiles ([IO.Path]::GetFileNameWithoutExtension($webViewArchive))
+if (-not (Test-Path -LiteralPath (Join-Path $fixedRuntime 'msedgewebview2.exe'))) { throw 'Missing WebView2 executable.' }
+Move-Item -LiteralPath $fixedRuntime -Destination (Join-Path $app 'runtime/webview2')
 
 foreach ($directory in @('collector', 'web', 'bin')) {
     $destination = Join-Path $app $directory
@@ -75,8 +72,7 @@ Get-Content -LiteralPath (Join-Path $PSScriptRoot 'portable-readme.txt') -Encodi
     Set-Content -LiteralPath (Join-Path $app 'Read me.txt') -Encoding UTF8
 & (Join-Path $PSScriptRoot 'build.ps1') -OutputPath (Join-Path $app 'Media Collector.exe') | Out-Null
 
-$suffix = if ($Lite) { ' Lite' } else { '' }
-$zip = Join-Path $release "Media Collector 2.0 - Windows 11 x64$suffix.zip"
+$zip = Join-Path $release 'Media Collector 1.3.6 - Windows 完整版 x64.zip'
 & tar.exe -a -cf $zip -C $release 'Media Collector'
-if ($LASTEXITCODE -ne 0) { throw 'Could not create the portable ZIP.' }
+if ($LASTEXITCODE -ne 0) { throw 'Could not create the full edition ZIP.' }
 Get-Item -LiteralPath $zip

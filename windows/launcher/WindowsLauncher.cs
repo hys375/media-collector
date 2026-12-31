@@ -42,10 +42,11 @@ internal static class WindowsLauncher
     private static void Main()
     {
         string project = AppDomain.CurrentDomain.BaseDirectory;
-        bool portable = File.Exists(Path.Combine(project, "runtime", "python", "python.exe"));
-        Title = portable ? "Media Collector 便携版" : "Media Collector";
+        bool embeddedPython = File.Exists(Path.Combine(project, "runtime", "python", "python.exe"));
+        bool fullEdition = embeddedPython && Directory.Exists(Path.Combine(project, "runtime", "webview2"));
+        Title = fullEdition ? "Media Collector 完整版" : "Media Collector";
         bool firstInstance;
-        string mutex = portable ? @"Local\MediaCollector.Portable" : @"Local\VideoCollector.Desktop";
+        string mutex = fullEdition ? @"Local\MediaCollector.Full" : embeddedPython ? @"Local\MediaCollector.Installed" : @"Local\VideoCollector.Desktop";
         using (var instance = new Mutex(true, mutex, out firstInstance))
         {
             if (!firstInstance)
@@ -154,7 +155,7 @@ internal sealed class DesktopWindow : Form
         try
         {
             if (browserDirectory != null && !File.Exists(Path.Combine(browserDirectory, "msedgewebview2.exe")))
-                throw new InvalidOperationException("便携版的 WebView2 文件缺失，请重新完整解压。");
+                throw new InvalidOperationException("完整版的 WebView2 文件缺失，请重新完整解压。");
             CoreWebView2Environment.GetAvailableBrowserVersionString(browserDirectory);
             var environment = await CoreWebView2Environment.CreateAsync(browserDirectory, profileDirectory);
             if (exiting || IsDisposed) return;
@@ -432,6 +433,11 @@ internal sealed class DesktopWindow : Form
             }
             exiting = true;
             Close();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "退出时发生错误：" + ex.Message, WindowsLauncher.Title,
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally { checkingExit = false; }
     }

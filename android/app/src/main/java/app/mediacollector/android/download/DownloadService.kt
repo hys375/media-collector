@@ -15,6 +15,7 @@ import app.mediacollector.android.MainActivity
 import app.mediacollector.android.data.DownloadTask
 import app.mediacollector.android.data.Stage
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -46,34 +47,68 @@ class DownloadService : Service() {
         latestStart = startId
         startForeground(NOTIFICATION, notification(emptyList()))
         if (intent?.action == CANCEL) intent.getStringExtra("task")?.let { id ->
-            scope.launch { app.restored.await(); app.downloads.cancel(id) }
+            scope.launch {
+                try {
+                    app.restored.await()
+                    app.downloads.cancel(id)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // The task remains retryable if restoration could not finish.
+                }
+            }
         }
         if (scheduler?.isActive != true) scheduler = scope.launch { runQueue() }
         return START_NOT_STICKY
     }
 
     private suspend fun runQueue() {
-        app.restored.await()
+        try {
+            app.restored.await()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Do not leave an unattended foreground service alive forever when
+            // the initial database restore cannot complete.
+            stopSelfResult(latestStart)
+            return
+        }
         val repo = app.downloads
-        val workers = mutableMapOf<String, Job>()
+        val workers = mutableMapOf<Pair<String, Int>, Job>()
         var previous = emptyList<DownloadTask>()
         while (scope.isActive) {
-            val tasks = repo.dao.active()
-            val activeIds = tasks.filter { it.state != Stage.waiting }.mapTo(mutableSetOf()) { it.id }
-            workers.values.removeAll { it.isCompleted }
-            for ((id, worker) in workers) if (id !in activeIds && tasks.none { it.id == id && it.state == Stage.waiting }) worker.cancel()
-            val limit = repo.dao.preferences()?.concurrency ?: 2
-            val waiting = tasks.filter { it.state == Stage.waiting && it.id !in workers }
-            for (task in waiting.take((limit - workers.size).coerceAtLeast(0))) {
-                workers[task.id] = scope.launch { repo.execute(task) }
-            }
-            if (workers.isEmpty() && tasks.isEmpty()) {
-                stopSelfResult(latestStart)
-                return
-            }
-            if (previous != tasks) {
-                manager.notify(NOTIFICATION, notification(tasks))
-                previous = tasks
+            try {
+                val tasks = repo.dao.active()
+                val byKey = tasks.associateBy { it.id to it.attempt }
+                workers.values.removeAll { it.isCompleted }
+                val stale = mutableListOf<Pair<String, Int>>()
+                for ((key, worker) in workers) {
+                    val task = byKey[key]
+                    if (task == null || !task.state.active) {
+                        worker.cancel()
+                        stale.add(key)
+                    }
+                }
+                stale.forEach { workers.remove(it) }
+                val limit = repo.dao.preferences()?.concurrency ?: 2
+                val waiting = tasks.filter { it.state == Stage.waiting && (it.id to it.attempt) !in workers }
+                for (task in waiting.take((limit - workers.size).coerceAtLeast(0))) {
+                    workers[task.id to task.attempt] = scope.launch { repo.execute(task) }
+                }
+                if (workers.isEmpty() && tasks.isEmpty()) {
+                    stopSelfResult(latestStart)
+                    return
+                }
+                if (previous != tasks) {
+                    manager.notify(NOTIFICATION, notification(tasks))
+                    previous = tasks
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Transient database/engine failures must not kill the queue
+                // scheduler while active tasks still exist.
+                delay(1000)
             }
             delay(400)
         }

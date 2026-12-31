@@ -34,6 +34,7 @@ class DownloadRepository(
 ) {
     val dao = db.dao()
     private val running = ConcurrentHashMap.newKeySet<String>()
+    private fun runningKey(id: String, attempt: Int) = "$id#$attempt"
 
     suspend fun restore() = withContext(Dispatchers.IO) {
         for (directory in File(context.filesDir, "jobs").listFiles().orEmpty()) {
@@ -41,7 +42,7 @@ class DownloadRepository(
         }
         for (task in dao.pendingFiles()) {
             runCatching { storage.remove(Uri.parse(task.pendingUri)) }
-            dao.pending(task.id, "")
+            dao.pending(task.id, task.attempt, "")
         }
         dao.interrupt(System.currentTimeMillis())
     }
@@ -73,10 +74,13 @@ class DownloadRepository(
         }
     }
 
-    suspend fun cancel(id: String) = dao.stop(id, Stage.cancelled.name, "", System.currentTimeMillis())
+    suspend fun cancel(id: String) {
+        val task = dao.task(id) ?: return
+        dao.stop(id, task.attempt, Stage.cancelled.name, "", System.currentTimeMillis())
+    }
 
     suspend fun deleteTask(id: String) = withContext(Dispatchers.IO) {
-        check(id !in running) { "任务正在结束，请稍后删除。" }
+        check(running.none { it.startsWith("$id#") }) { "任务正在结束，请稍后删除。" }
         val task = dao.task(id)
         if (dao.deleteTask(id) == 1) {
             storage.work(id).deleteRecursively()
@@ -86,20 +90,23 @@ class DownloadRepository(
 
     suspend fun deleteMedia(item: MediaItem) = withContext(Dispatchers.IO) {
         val uri = Uri.parse(item.uri)
-        try {
+        val removed = try {
             storage.remove(uri)
         } catch (_: java.io.FileNotFoundException) {
             // An already removed file has no remaining data to delete.
+            true
         }
+        check(removed) { "无法删除设备中的文件，媒体记录已保留。" }
         dao.deleteMedia(item.id)
         if (item.coverPath.isNotBlank()) File(item.coverPath).delete()
     }
 
     suspend fun execute(task: DownloadTask) = withContext(Dispatchers.IO) {
-        if (!running.add(task.id)) return@withContext
+        val key = runningKey(task.id, task.attempt)
+        if (!running.add(key)) return@withContext
         val directory = storage.work(task.id)
         try {
-            if (dao.claim(task.id) == 0) return@withContext
+            if (dao.claim(task.id, task.attempt) == 0) return@withContext
             if (task.url == "local:${task.id}") {
                 processLocal(task, directory)
                 directory.deleteRecursively()
@@ -113,45 +120,49 @@ class DownloadRepository(
                 val folder = File(context.filesDir, "covers").apply { mkdirs() }
                 it.copyTo(File(folder, "${task.id}.jpg"), overwrite = true)
             }
-            dao.identify(task.id, media.title, media.author, media.id, media.platform, cover?.path.orEmpty())
+            if (dao.identify(task.id, task.attempt, media.title, media.author, media.id, media.platform, cover?.path.orEmpty()) == 0)
+                throw CancellationException()
             val output = File(directory, "result.${task.output}")
             if (task.audio) {
                 val stream = media.streams.filter { it.hasAudio && !it.hasVideo }.maxByOrNull { it.rate }
                     ?: media.audio ?: error("该资源没有可访问的音轨。")
-                val audio = transfer(task.id, media, stream, directory, "audio", proxy, 0f, 0.92f)
-                progress(task.id, Stage.processing, 0.94f)
+                val audio = transfer(task.id, task.attempt, media, stream, directory, "audio", proxy, 0f, 0.92f)
+                progress(task.id, task.attempt, Stage.processing, 0.94f)
                 engine.convertAudio(audio, output, media, task.mp3Quality, cover)
             } else {
-                val stream = media.streams.filter { it.hasVideo && (task.height == 0 || it.height == task.height) }
-                    .maxWithOrNull(compareBy<Stream>({ it.height }, { it.ext == "mp4" }, { it.video.startsWith("avc") }, { it.rate }))
-                    ?: error("没有找到所选清晰度，请重新解析后选择可用清晰度。")
+                // The output is a real MP4 and video is stream-copied, so only
+                // accept MP4/H.264 video rather than renaming WebM/VP9/AV1.
+                val stream = media.streams.filter { it.hasVideo && (task.height == 0 || it.height == task.height) &&
+                    it.ext == "mp4" && it.video.startsWith("avc") }
+                    .maxByOrNull { it.rate }
+                    ?: error("所选清晰度没有可用的 MP4/H.264 视频，请重新解析后选择其他清晰度。")
                 val audioStream = if (stream.hasAudio) null else media.streams.filter { it.hasAudio && !it.hasVideo }
                     .maxWithOrNull(compareBy<Stream>({ it.audio.startsWith("mp4a") }, { it.rate }))
                 val first = if (audioStream == null) 0.92f else 0.69f
-                val video = transfer(task.id, media, stream, directory, "video", proxy, 0f, first)
-                val audio = audioStream?.let { transfer(task.id, media, it, directory, "audio", proxy, first, 0.92f) }
-                progress(task.id, Stage.processing, 0.94f)
-                engine.mergeVideo(video, audio, output)
+                val video = transfer(task.id, task.attempt, media, stream, directory, "video", proxy, 0f, first)
+                val audio = audioStream?.let { transfer(task.id, task.attempt, media, it, directory, "audio", proxy, first, 0.92f) }
+                progress(task.id, task.attempt, Stage.processing, 0.94f)
+                engine.mergeVideo(video, audio, output, (audioStream ?: stream).audio)
             }
             val streams = engine.probe(output).optJSONArray("streams") ?: error("生成文件没有可识别的媒体流。")
             publish(task, output, media, cover, streams)
             directory.deleteRecursively()
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
-                dao.stop(task.id, Stage.interrupted.name, "下载已中断，可以重试。", System.currentTimeMillis())
+                dao.stop(task.id, task.attempt, Stage.interrupted.name, "下载已中断，可以重试。", System.currentTimeMillis())
             }
             throw cancelled
         } catch (failure: Exception) {
-            dao.stop(task.id, Stage.failed.name, friendlyError(failure), System.currentTimeMillis())
+            dao.stop(task.id, task.attempt, Stage.failed.name, friendlyError(failure), System.currentTimeMillis())
         } catch (_: LinkageError) {
-            dao.stop(task.id, Stage.failed.name, "手机无法加载原生媒体处理组件。", System.currentTimeMillis())
+            dao.stop(task.id, task.attempt, Stage.failed.name, "手机无法加载原生媒体处理组件。", System.currentTimeMillis())
         } finally {
-            running.remove(task.id)
+            running.remove(key)
         }
     }
 
     private suspend fun processLocal(task: DownloadTask, directory: File) {
-        progress(task.id, Stage.processing, null)
+        progress(task.id, task.attempt, Stage.processing, null)
         val source = File(directory, LOCAL_SOURCE)
         check(source.isFile) { "本地源文件已丢失，请重新选择视频。" }
         val details = engine.probe(source, localMp4 = true)
@@ -171,12 +182,12 @@ class DownloadRepository(
         }
     }
 
-    private suspend fun transfer(id: String, media: MediaInfo, stream: Stream, directory: File, name: String, proxy: String,
+    private suspend fun transfer(id: String, attempt: Int, media: MediaInfo, stream: Stream, directory: File, name: String, proxy: String,
                                  from: Float, to: Float): File = coroutineScope {
-        progress(id, Stage.downloading, from, bytes = stream.bytes.takeIf { it > 0 })
+        progress(id, attempt, Stage.downloading, from, bytes = stream.bytes.takeIf { it > 0 })
         val events = Channel<Transfer>(Channel.CONFLATED)
         val observer = launch {
-            for (event in events) progress(id, Stage.downloading, event.fraction?.let { from + it * (to - from) }, event)
+            for (event in events) progress(id, attempt, Stage.downloading, event.fraction?.let { from + it * (to - from) }, event)
         }
         try {
             engine.transfer(media, stream, File(directory, "$name-${stream.id}.${stream.ext}"), proxy) { events.trySend(it) }
@@ -186,8 +197,8 @@ class DownloadRepository(
         }
     }
 
-    private suspend fun progress(id: String, stage: Stage, progress: Float?, event: Transfer? = null, bytes: Long? = event?.bytes) {
-        if (dao.update(id, stage.name, progress, event?.speed, event?.eta, bytes) == 0) throw CancellationException()
+    private suspend fun progress(id: String, attempt: Int, stage: Stage, progress: Float?, event: Transfer? = null, bytes: Long? = event?.bytes) {
+        if (dao.update(id, attempt, stage.name, progress, event?.speed, event?.eta, bytes) == 0) throw CancellationException()
     }
 
     private suspend fun publish(task: DownloadTask, output: File, media: MediaInfo, cover: File?, streams: JSONArray) {
@@ -198,12 +209,12 @@ class DownloadRepository(
             try {
                 val saved = storage.save(output, media, task.tree, onCreated = {
                     uri = it
-                    dao.pending(task.id, it.toString())
+                    if (dao.pending(task.id, task.attempt, it.toString()) == 0) throw CancellationException()
                 }, stillWanted = { caller.ensureActive() })
                 uri = Uri.parse(saved.uri)
                 val now = System.currentTimeMillis()
                 db.withTransaction {
-                    if (dao.finish(task.id, saved.uri, saved.bytes, now) == 0) throw CancellationException()
+                    if (dao.finish(task.id, task.attempt, saved.uri, saved.bytes, now) == 0) throw CancellationException()
                     dao.insertMedia(MediaItem(task.id, task.url, saved.uri, saved.name, saved.location, media.title, media.author,
                         media.platform, task.output, cover?.path.orEmpty(), saved.bytes, media.duration, streams.toString(), now))
                 }
@@ -211,7 +222,7 @@ class DownloadRepository(
             } finally {
                 if (!written) {
                     uri?.let { runCatching { storage.remove(it) } }
-                    dao.pending(task.id, "")
+                    dao.pending(task.id, task.attempt, "")
                 }
             }
         }

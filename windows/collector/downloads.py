@@ -182,7 +182,10 @@ class DownloadManager:
             logger.error("Download failed for %s (%s)", task_id, type(exc).__name__)
         finally:
             with self.lock:
-                if run.stop:
+                # All output has already been published when status is
+                # "completed". A late cancel click must not turn that finished
+                # task (and its existing files) into a retryable cancellation.
+                if run.stop and status != "completed":
                     status = run.stop
                     error = "程序关闭时任务尚未完成，可以重新下载。" if status == "interrupted" else None
                 try:

@@ -8,7 +8,7 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -32,6 +32,8 @@ Platform = Literal["Bilibili", "YouTube", "Vimeo", "Douyin", "Other", "本地视
 MediaType = Literal["video", "audio"]
 AudioQuality = Literal["vbr", "320"]
 logger = logging.getLogger("collector")
+MAX_LOCAL_UPLOAD_BYTES = 8 * 1024 ** 3
+MAX_INSPECT_JOBS = 4
 
 
 class Payload(BaseModel):
@@ -140,6 +142,7 @@ def open_folder(path: str | None) -> dict:
 def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
     db = Database(database)
     inspections = Inspections()
+    inspect_slots = BoundedSemaphore(MAX_INSPECT_JOBS)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -193,12 +196,14 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
 
     @app.post("/api/videos/inspect")
     def inspect(payload: InspectRequest):
-        video = inspect_video(payload.url)
+        with inspect_slots:
+            video = inspect_video(payload.url)
         return {**video, "inspection_id": inspections.store(video)}
 
     @app.post("/api/media/inspect")
     def inspect_media(payload: MediaInspectRequest):
-        video = inspect_video(payload.url, payload.media_type)
+        with inspect_slots:
+            video = inspect_video(payload.url, payload.media_type)
         return {**video, "inspection_id": inspections.store(video)}
 
     @app.post("/api/local-media", status_code=201)
@@ -213,14 +218,23 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
             raise MediaError("本地视频目录指向了保存目录以外的位置。")
         destination.mkdir(parents=True, exist_ok=True)
         length = request.headers.get("content-length", "")
-        if length.isdecimal() and int(length) >= shutil.disk_usage(destination).free:
-            raise MediaError("磁盘剩余空间不足以处理这个视频。", 507)
+        if length.isdecimal():
+            if int(length) > MAX_LOCAL_UPLOAD_BYTES:
+                raise MediaError("本地视频文件不能超过 8 GB。", 413)
+            if int(length) >= shutil.disk_usage(destination).free:
+                raise MediaError("磁盘剩余空间不足以处理这个视频。", 507)
         with tempfile.TemporaryDirectory(prefix=".vc-local-", dir=destination) as folder:
             source = Path(folder) / "source.mp4"
             try:
+                written = 0
                 with source.open("wb") as file:
                     async for chunk in request.stream():
                         if chunk:
+                            written += len(chunk)
+                            if written > MAX_LOCAL_UPLOAD_BYTES:
+                                raise MediaError("本地视频文件不能超过 8 GB。", 413)
+                            if written % (16 * 1024 * 1024) < len(chunk) and shutil.disk_usage(destination).free < 64 * 1024 * 1024:
+                                raise MediaError("磁盘剩余空间不足以处理这个视频。", 507)
                             await run_in_threadpool(file.write, chunk)
                 return await run_in_threadpool(local_media.save, source, name, output, destination, db,
                                                settings["default_audio_quality"])

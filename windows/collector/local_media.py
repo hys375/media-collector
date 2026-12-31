@@ -14,7 +14,12 @@ def title_for(name: str) -> str:
     title = re.sub(r'[\x00-\x1f<>:"/\\|?*]', "_", Path(leaf).stem)[:100].strip(" .")
     if not title:
         return "本地视频"
-    if Path(title).is_reserved():
+    reserved = getattr(Path(title), "is_reserved", None)
+    # Path.is_reserved was added in Python 3.13. Keep source runs on 3.12
+    # consistent with the bundled 3.14 runtime.
+    is_reserved = reserved() if callable(reserved) else title.split(".", 1)[0].upper() in {
+        "CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+    if is_reserved:
         return f"_{title}"
     return title
 

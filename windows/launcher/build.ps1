@@ -28,7 +28,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $temporary = Join-Path $packages ('MediaCollector.' + [Guid]::NewGuid().ToString('N') + '.exe')
 $icon = Join-Path $PSScriptRoot 'app-icon.ico'
 $manifest = Join-Path $PSScriptRoot 'desktop.manifest'
-$sources = 'WindowsLauncher.cs', 'DesktopService.cs', 'WindowAppearance.cs', 'LoadingPanel.cs', 'TrayMenu.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = 'WindowsLauncher.cs', 'DesktopService.cs', 'WindowAppearance.cs', 'LoadingPanel.cs', 'TrayMenu.cs', 'AssemblyInfo.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $references = @('/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
     '/reference:System.Net.Http.dll', '/reference:System.Web.Extensions.dll')
 $references += $libraries | ForEach-Object { '/reference:' + (Join-Path $runtime $_) }

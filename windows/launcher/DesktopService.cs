@@ -15,8 +15,9 @@ internal sealed class DesktopService : IDisposable
     private readonly string project;
     private readonly HttpClient client;
     private readonly JavaScriptSerializer json = new JavaScriptSerializer();
+    private readonly Queue<string> stderrLines = new Queue<string>();
+    private readonly object stderrLock = new object();
     private Process process;
-    private string startupError;
     private bool disposed;
 
     internal DesktopService(string directory)
@@ -85,9 +86,15 @@ internal sealed class DesktopService : IDisposable
             if (process.HasExited) break;
             await Task.Delay(180);
         }
+        string detail = StartupErrorText();
+        if (OwnsService)
+        {
+            StopProcess(0);
+            detail = (detail + "\n服务未响应，已结束本次启动，稍后会自动重试。").Trim();
+        }
         string hint = IsPortable ? "请将压缩包完整解压到可写的本地目录。" : "可双击 run.bat 查看启动信息。";
         throw new InvalidOperationException("无法连接下载服务。" + hint +
-            (String.IsNullOrEmpty(startupError) ? "" : "\n" + startupError));
+            (String.IsNullOrEmpty(detail) ? "" : "\n" + detail));
     }
 
     private void StartProcess()
@@ -95,7 +102,7 @@ internal sealed class DesktopService : IDisposable
         int preferred = IsPortable ? PreferredPort() : 8765;
         if (process != null) process.Dispose();
         process = null;
-        startupError = null;
+        lock (stderrLock) stderrLines.Clear();
         string interpreter = Path.Combine(project, ".venv", "Scripts", "python.exe");
         var child = new Process
         {
@@ -127,7 +134,14 @@ internal sealed class DesktopService : IDisposable
         }
         child.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs output)
         {
-            if (ReferenceEquals(process, child) && !String.IsNullOrWhiteSpace(output.Data)) startupError = output.Data;
+            if (ReferenceEquals(process, child) && !String.IsNullOrWhiteSpace(output.Data))
+            {
+                lock (stderrLock)
+                {
+                    stderrLines.Enqueue(output.Data);
+                    while (stderrLines.Count > 12) stderrLines.Dequeue();
+                }
+            }
         };
         try
         {
@@ -164,6 +178,58 @@ internal sealed class DesktopService : IDisposable
         catch (UnauthorizedAccessException) { }
     }
 
+    private string StartupErrorText()
+    {
+        lock (stderrLock) return String.Join("\n", stderrLines.ToArray());
+    }
+
+    private static void TerminateTree(int pid)
+    {
+        try
+        {
+            var info = new ProcessStartInfo
+            {
+                FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "taskkill.exe"),
+                Arguments = "/PID " + pid + " /T /F",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using (var killer = Process.Start(info))
+            {
+                if (killer != null) killer.WaitForExit(5000);
+            }
+        }
+        catch (Exception) { }
+    }
+
+    private void StopProcess(int gracefulWaitMs)
+    {
+        Process child = process;
+        process = null;
+        if (child == null) return;
+        try { child.StandardInput.Close(); }
+        catch (IOException) { }
+        catch (InvalidOperationException) { }
+        bool exited = false;
+        try { exited = child.HasExited || (gracefulWaitMs > 0 && child.WaitForExit(gracefulWaitMs)); }
+        catch (InvalidOperationException) { exited = true; }
+        if (!exited)
+        {
+            try
+            {
+                if (!child.HasExited) TerminateTree(child.Id);
+                if (!child.HasExited) child.Kill();
+                child.WaitForExit(3000);
+            }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
+        try { child.Dispose(); }
+        catch (InvalidOperationException) { }
+    }
+
     internal async Task<bool> MayHaveActiveDownloadsAsync()
     {
         var result = await ReadAsync("api/downloads?scope=active&limit=1");
@@ -176,10 +242,6 @@ internal sealed class DesktopService : IDisposable
         if (disposed) return;
         disposed = true;
         client.Dispose();
-        if (process == null) return;
-        try { process.StandardInput.Close(); }
-        catch (IOException) { }
-        catch (InvalidOperationException) { }
-        process.Dispose();
+        StopProcess(4000);
     }
 }

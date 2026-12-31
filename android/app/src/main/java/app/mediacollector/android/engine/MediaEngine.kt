@@ -7,6 +7,7 @@ import com.arthenica.ffmpegkit.FFprobeKit
 import com.arthenica.ffmpegkit.ReturnCode
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import com.yausername.youtubedl_android.YoutubeDLResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runInterruptible
@@ -62,7 +63,9 @@ class MediaEngine(private val context: Context) {
 
     suspend fun version(): String = runInterruptible(Dispatchers.IO) {
         runtime.init(context)
-        runtime.execute(request().addOption("--version")).out.trim()
+        val result = runtime.execute(request().addOption("--version"))
+        requireSuccess(result, "无法读取下载引擎版本。")
+        result.out.trim().ifBlank { error("无法读取下载引擎版本。") }
     }
 
     suspend fun ffmpegVersion(): String = withContext(Dispatchers.IO) {
@@ -78,10 +81,25 @@ class MediaEngine(private val context: Context) {
                 val url = address(input)
                 val result = runtime.execute(request(url, proxy).addOption("--no-playlist")
                     .addOption("--playlist-items", "1").addOption("--dump-single-json"))
+                requireSuccess(result, "无法解析这个链接。")
                 val info = JSONObject(result.out)
                 val entries = info.optJSONArray("entries")
                 if (entries == null) mediaInfo(info, url)
-                else mediaInfo(entries.optJSONObject(0) ?: error("合集没有可访问的条目。"), url).copy(collection = true)
+                else {
+                    val first = entries.optJSONObject(0) ?: error("合集没有可访问的条目。")
+                    val parsed = if (first.has("formats")) mediaInfo(first, url) else {
+                        // Flat playlist entries only carry a URL. Fetch the
+                        // first playable item so the preview has real formats.
+                        val itemUrl = first.text("webpage_url").ifBlank { first.text("url") }
+                        check(itemUrl.startsWith("http")) { "合集条目没有可访问的链接。" }
+                        val itemResult = runtime.execute(request(itemUrl, proxy).addOption("--no-playlist")
+                            .addOption("--dump-single-json"))
+                        requireSuccess(itemResult, "无法解析合集条目。")
+                        mediaInfo(JSONObject(itemResult.out), itemUrl)
+                    }
+                    val count = maxOf(entries.length(), info.optInt("n_entries", 0), info.optInt("playlist_count", 0))
+                    parsed.copy(collection = count > 1)
+                }
             }
         }
     } catch (_: TimeoutCancellationException) {
@@ -94,6 +112,7 @@ class MediaEngine(private val context: Context) {
                 runtime.init(context)
                 val result = runtime.execute(request(input, proxy).addOption("--yes-playlist")
                     .addOption("--flat-playlist").addOption("--dump-single-json"))
+                requireSuccess(result, "无法读取合集。")
                 val entries = JSONObject(result.out).optJSONArray("entries") ?: error("这个链接没有可识别的合集。")
                 (0 until entries.length()).mapNotNull { index ->
                     val item = entries.optJSONObject(index) ?: return@mapNotNull null
@@ -118,17 +137,23 @@ class MediaEngine(private val context: Context) {
             .addOption("--progress-template", "download:mc:%(progress.downloaded_bytes)s:%(progress.total_bytes,progress.total_bytes_estimate)s:%(progress.speed)s:%(progress.eta)s")
             .addOption("--no-overwrites").addOption("--continue").addOption("-f", stream.id)
             .addOption("-o", target.absolutePath)
-        runtime.execute(args, UUID.randomUUID().toString()) { _, _, line ->
-            if (line.startsWith("mc:")) {
-                val fields = line.split(':')
-                val read = fields.getOrNull(1)?.toDoubleOrNull()?.toLong()
-                val total = fields.getOrNull(2)?.toDoubleOrNull()?.toLong()?.takeIf { it > 0 }
-                onProgress(Transfer(if (read != null && total != null) (read.toFloat() / total).coerceIn(0f, 1f) else null,
-                    fields.getOrNull(3)?.toDoubleOrNull()?.toLong(), fields.getOrNull(4)?.toDoubleOrNull()?.toLong(), total))
+        val processId = UUID.randomUUID().toString()
+        try {
+            val result = runtime.execute(args, processId) { _, _, line ->
+                if (line.startsWith("mc:")) {
+                    val fields = line.split(':')
+                    val read = fields.getOrNull(1)?.toDoubleOrNull()?.toLong()
+                    val total = fields.getOrNull(2)?.toDoubleOrNull()?.toLong()?.takeIf { it > 0 }
+                    onProgress(Transfer(if (read != null && total != null) (read.toFloat() / total).coerceIn(0f, 1f) else null,
+                        fields.getOrNull(3)?.toDoubleOrNull()?.toLong(), fields.getOrNull(4)?.toDoubleOrNull()?.toLong(), total))
+                }
             }
+            requireSuccess(result, "下载失败。")
+            check(target.isFile && target.length() > 0) { "下载结束后没有找到媒体文件。" }
+            target
+        } finally {
+            runtime.destroyProcessById(processId)
         }
-        check(target.isFile && target.length() > 0) { "下载结束后没有找到媒体文件。" }
-        target
     }
 
     suspend fun convertAudio(source: File, result: File, media: MediaInfo, quality: String, cover: File?, localMp4: Boolean = false) {
@@ -147,10 +172,12 @@ class MediaEngine(private val context: Context) {
                 "-metadata", "comment=${media.url}", result.path))
     }
 
-    suspend fun mergeVideo(video: File, audio: File?, result: File) {
+    suspend fun mergeVideo(video: File, audio: File?, result: File, audioCodec: String = "") {
         val inputs = listOf("-i", video.path) + if (audio != null) listOf("-i", audio.path) else emptyList()
         val mapping = listOf("-map", "0:v:0", "-map", if (audio != null) "1:a:0" else "0:a:0?")
-        convert(inputs + mapping + listOf("-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart", result.path))
+        val encodedAudio = if (audioCodec.startsWith("mp4a")) listOf("-c:a", "copy")
+            else listOf("-c:a", "aac", "-b:a", "192k")
+        convert(inputs + mapping + listOf("-c:v", "copy") + encodedAudio + listOf("-movflags", "+faststart", result.path))
     }
 
     suspend fun probe(file: File, localMp4: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
@@ -191,8 +218,7 @@ class MediaEngine(private val context: Context) {
             stream.takeIf { it.hasVideo || it.hasAudio }
         }
         check(streams.isNotEmpty()) { "该资源没有可识别的公开音视频流。" }
-        val collection = json.optInt("n_entries") > 1 || json.optInt("playlist_count") > 1 ||
-            !json.isNull("playlist") || platform == "Bilibili" || "list=" in fallback
+        val collection = json.optInt("n_entries", 0) > 1 || json.optInt("playlist_count", 0) > 1
         val thumbnail = json.text("thumbnail").let { value ->
             val uri = runCatching { URI(value) }.getOrNull()
             if (uri?.scheme == "http" && uri.host?.endsWith(".hdslb.com") == true) value.replaceFirst("http:", "https:") else value
@@ -200,6 +226,14 @@ class MediaEngine(private val context: Context) {
         return MediaInfo(url, json.text("id"), json.text("title").ifBlank { "未命名媒体" },
             json.text("uploader").ifBlank { json.text("channel") }, platform, thumbnail,
             json.optLong("duration"), streams.distinctBy { it.id }, collection, fallback)
+    }
+
+    private fun requireSuccess(result: YoutubeDLResponse, fallback: String) {
+        if (result.exitCode != 0) {
+            val detail = (result.err + "\n" + result.out).lineSequence()
+                .map { it.trim() }.lastOrNull { it.isNotBlank() }
+            error(detail?.takeIf { it.length <= 500 } ?: fallback)
+        }
     }
 }
 

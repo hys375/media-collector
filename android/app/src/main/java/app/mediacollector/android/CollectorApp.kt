@@ -15,7 +15,10 @@ class CollectorApp : Application() {
     private val process = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val storage by lazy { MediaStorage(this) }
     val engine by lazy { MediaEngine(this) }
-    private val database by lazy { Room.databaseBuilder(this, CollectorDatabase::class.java, "collector.db").build() }
+    private val database by lazy {
+        Room.databaseBuilder(this, CollectorDatabase::class.java, "collector.db")
+            .addMigrations(CollectorDatabase.MIGRATION_1_2).build()
+    }
     val downloads by lazy { DownloadRepository(this, database, engine, storage) }
     val restored by lazy { process.async { downloads.restore() } }
 }

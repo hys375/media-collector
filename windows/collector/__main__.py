@@ -55,6 +55,49 @@ def service_already_running() -> bool:
     return False
 
 
+def acquire_instance_lock():
+    """Hold a process-scoped lock for the lifetime of this service.
+
+    The OS releases the lock even if the process crashes, so a stale lock file
+    can never block the next start. The lock also prevents a second portable
+    instance (with a fallback port) from interrupting the first instance's tasks.
+    """
+    lock_file = DATABASE.parent / "instance.lock"
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(lock_file, "a+b")
+    try:
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() == 0:
+            handle.write(b"\0")
+            handle.flush()
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return handle
+    except OSError:
+        handle.close()
+        return None
+
+
+def release_instance_lock(handle) -> None:
+    try:
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+    finally:
+        handle.close()
+
+
 class LocalServer(uvicorn.Server):
     def __init__(self, config: uvicorn.Config, show_browser: bool, portable: bool):
         super().__init__(config)
@@ -93,7 +136,13 @@ def main() -> None:
                 return
             else:
                 raise SystemExit(f"无法启动 Media Collector。请检查端口 {PORT} 是否被其他程序占用。") from exc
-        run_server(listener, desktop, portable)
+        lock = acquire_instance_lock()
+        if lock is None:
+            raise SystemExit("Media Collector 已在运行，请使用已打开的窗口，或先完全退出后再启动。")
+        try:
+            run_server(listener, desktop, portable)
+        finally:
+            release_instance_lock(lock)
 
 
 def stop_with_desktop(server: LocalServer) -> None:

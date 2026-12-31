@@ -50,19 +50,35 @@ function button(text, action, {style = "secondary", glyph, disabled = false} = {
   return node;
 }
 
-async function api(path, method = "GET", data, signal) {
-  const options = {method, signal};
+async function api(path, method = "GET", data, signal, timeout = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  const forwardAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener("abort", forwardAbort, {once: true});
+  }
+  const options = {method, signal: controller.signal};
   if (data !== undefined) {
     options.body = JSON.stringify(data);
     options.headers = {"Content-Type": "application/json"};
   }
   let response;
+  let payload;
   try {
     response = await fetch(`/api${path}`, options);
-  } catch {
-    throw new Error("无法连接本地服务，请检查 Media Collector 是否仍在运行。");
+    payload = await response.json().catch(() => ({}));
+  } catch (error) {
+    const failure = new Error(controller.signal.aborted && !(signal && signal.aborted)
+      ? "本地服务响应超时，请稍后重试。"
+      : "无法连接本地服务，请检查 Media Collector 是否仍在运行。");
+    failure.transient = true;
+    if (error && error.name === "AbortError" && signal && signal.aborted) failure.name = "AbortError";
+    throw failure;
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener("abort", forwardAbort);
   }
-  const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "服务暂时无法处理请求。");
   return payload;
 }
@@ -238,7 +254,7 @@ $("inspect-form").addEventListener("submit", async (event) => {
   clearPreview();
   showError("inspect-error");
   try {
-    const video = await api("/media/inspect", "POST", {url, media_type: mediaMode}, request.signal);
+    const video = await api("/media/inspect", "POST", {url, media_type: mediaMode}, request.signal, 60000);
     if (currentInspection === request) {
       currentVideo = video;
       showPreview(video);
@@ -592,11 +608,15 @@ async function refresh() {
     }
   } catch (error) {
     if (epoch !== requestEpoch) return;
-    connection(false);
-    if (node && node.dataset.snapshot !== "offline") {
-      node.dataset.snapshot = "offline";
-      node.setAttribute("aria-busy", "false");
-      node.replaceChildren(emptyState("服务未连接", error.message, "link"));
+    if (error.transient) {
+      connection(false);
+      if (node && node.dataset.snapshot !== "offline") {
+        node.dataset.snapshot = "offline";
+        node.setAttribute("aria-busy", "false");
+        node.replaceChildren(emptyState("服务未连接", error.message, "link"));
+      }
+    } else {
+      notify(error.message, true);
     }
   } finally {
     if (activeRequest === epoch) activeRequest = null;
@@ -758,11 +778,21 @@ function route() {
 for (const id of ["task-type", "task-status", "history-platform", "library-type", "library-format", "library-sort"]) {
   $(id).addEventListener("change", () => { offsets[id.startsWith("task-") ? "tasks" : "history"] = 0; reload(); });
 }
-$("library-query").addEventListener("input", () => { offsets.history = 0; reload(); });
+let searchTimer;
+$("library-query").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { offsets.history = 0; reload(); }, 250);
+});
 window.addEventListener("hashchange", route);
 route();
 if (page !== "settings") {
   api("/settings").then((settings) => setSettings(settings)).catch(() => {});
   loadSystem();
 }
-setInterval(refresh, 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+async function pollRefresh() {
+  try { if (!document.hidden) await refresh(); }
+  catch (error) { if (error && error.message) connection(false); }
+  finally { setTimeout(pollRefresh, document.hidden ? 5000 : 1000); }
+}
+pollRefresh();
