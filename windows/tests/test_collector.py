@@ -212,6 +212,40 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(whole_result["playlist_url"], URL + "?list=42")
         self.assertEqual([file["video_id"] for file in whole_result["files"]], ["123", "456"])
 
+    def test_batch_delete_library_and_tasks(self):
+        first = self.create("One")
+        second = self.create("Two")
+        for task_id in (first, second):
+            self.wait_for(task_id, lambda task: task["status"] == "completed")
+        page = self.client.get("/api/library?limit=10").json()
+        self.assertEqual(page["total"], 2)
+        media, files = page["items"], [Path(item["file_path"]) for item in page["items"]]
+        missing = "00000000000040008000000000000000"
+        library = self.client.post("/api/library/batch-delete", json={"ids": [media[0]["id"], missing]})
+        self.assertEqual(library.status_code, 200)
+        self.assertEqual(library.json()["deleted"], 1)
+        self.assertEqual([item["id"] for item in library.json()["failed"]], [missing])
+        self.assertEqual(self.client.get("/api/library?limit=10").json()["total"], 1)
+        self.assertTrue(all(path.exists() for path in files))
+
+        active = self.create("Slow")
+        self.wait_for(active, lambda task: task["progress"] == 25)
+        response = self.client.post("/api/downloads/batch-delete",
+                                    json={"ids": [first, second, missing, first, active]})
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        self.assertEqual(result["deleted"], 2)
+        self.assertEqual(result["deleted_ids"], [first, second])
+        self.assertEqual([item["id"] for item in result["failed"]], [missing, active])
+        self.assertEqual(self.client.get("/api/library?limit=10").json()["total"], 0)
+        for task_id in (first, second):
+            self.assertEqual(self.client.get(f"/api/downloads/{task_id}").status_code, 404)
+        self.assertTrue(all(path.exists() for path in files))
+        self.assertEqual(self.client.post("/api/downloads/batch-delete", json={"ids": []}).status_code, 422)
+        self.assertEqual(self.client.post("/api/library/batch-delete", json={"ids": []}).status_code, 422)
+        self.assertEqual(self.client.post(f"/api/downloads/{active}/cancel").status_code, 202)
+        self.wait_for(active, lambda task: task["status"] == "cancelled")
+
     def test_validation(self):
         self.assertEqual(self.client.post("/api/videos/inspect", json={"url": ""}).status_code, 422)
         self.assertEqual(self.client.post("/api/downloads", json={"inspection_id": "invalid"}).status_code, 422)

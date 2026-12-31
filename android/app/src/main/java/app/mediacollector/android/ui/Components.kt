@@ -162,6 +162,45 @@ internal fun Empty(title: String, description: String) {
     Panel { Text(title, fontWeight = FontWeight.SemiBold); Text(description, color = Secondary, style = MaterialTheme.typography.bodyMedium) }
 }
 
+@Composable
+internal fun SelectionBar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    canSelectAll: Boolean,
+    onToggleAll: () -> Unit,
+    onDelete: () -> Unit,
+    deleteLabel: String = "删除选中",
+    hint: String = "",
+) {
+    Panel {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onToggleAll, enabled = canSelectAll) {
+                Text(if (allSelected) "取消全选" else "全选")
+            }
+            Text(
+                if (selectedCount > 0) "已选择 $selectedCount 项" else "请选择项目",
+                color = Secondary,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                onClick = onDelete,
+                enabled = selectedCount > 0,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+            ) {
+                Text("$deleteLabel ($selectedCount)")
+            }
+        }
+        if (hint.isNotBlank()) {
+            Text(hint, color = Secondary, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
 internal fun sizeText(bytes: Long?): String {
     if (bytes == null || bytes < 0) return ""
     val units = arrayOf("B", "KB", "MB", "GB", "TB")

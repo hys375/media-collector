@@ -32,20 +32,41 @@ internal fun LibraryPage(items: List<MediaItem>, model: CollectorViewModel, larg
     var format by rememberSaveable { mutableStateOf("") }
     var newest by rememberSaveable { mutableStateOf(true) }
     var detail by remember { mutableStateOf<MediaItem?>(null) }
-    var delete by remember { mutableStateOf<MediaItem?>(null) }
+    var editing by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(emptySet<String>()) }
+    var deleting by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     val types = listOf("" to "全部", "video" to "视频", "audio" to "音频")
     val shown = items.filter { item ->
         (query.isBlank() || item.title.contains(query.trim(), true)) &&
             (type.isEmpty() || (type == "audio") == item.audio) &&
             (platform == "" || item.platform == platform) && (format == "" || item.format == format)
     }.let { if (newest) it else it.asReversed() }
+    val selectableIds = shown.map { it.id }.toSet()
+    val allSelected = selectableIds.isNotEmpty() && selected.containsAll(selectableIds)
+
+    LaunchedEffect(shown, editing) {
+        if (editing) selected = selected.intersect(selectableIds)
+    }
+    fun toggle(id: String) {
+        selected = if (id in selected) selected - id else selected + id
+    }
 
     fun useFile(item: MediaItem, share: Boolean) {
         if (!openFile(context, item, share)) model.notifyUser("无法打开文件，请检查文件是否仍在或手机是否有可打开的应用。")
     }
 
     PageGrid(largeLayout) {
-        fullWidthItem { Heading("媒体资料库", "查看、播放或分享已经保存到设备的文件。") }
+        fullWidthItem {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                Box(Modifier.weight(1f)) {
+                    Heading("媒体资料库", "查看、播放或分享已经保存到设备的文件。")
+                }
+                TextButton(
+                    onClick = { editing = !editing; selected = emptySet() },
+                    enabled = editing || items.isNotEmpty(),
+                ) { Text(if (editing) "完成" else "编辑") }
+            }
+        }
         fullWidthItem {
             Panel {
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("搜索标题") })
@@ -61,14 +82,30 @@ internal fun LibraryPage(items: List<MediaItem>, model: CollectorViewModel, larg
                 }
             }
         }
+        if (editing) fullWidthItem {
+            SelectionBar(
+                selectedCount = selected.size,
+                allSelected = allSelected,
+                canSelectAll = selectableIds.isNotEmpty(),
+                onToggleAll = { selected = if (allSelected) emptySet() else selectableIds },
+                onDelete = { deleting = shown.filter { it.id in selected } },
+                hint = "将同时删除手机中的文件和对应资料库记录。",
+            )
+        }
         if (shown.isEmpty()) fullWidthItem {
             if (items.isEmpty()) Empty("暂无媒体", "下载完成后，文件会自动出现在资料库。")
             else Empty("没有匹配文件", "请调整搜索词或筛选条件。")
         }
         items(shown, key = { it.id }) { item ->
             Panel {
-                Row(Modifier.fillMaxWidth().clickable { detail = item }, horizontalArrangement = Arrangement.spacedBy(11.dp),
+                Row(Modifier.fillMaxWidth().clickable { if (editing) toggle(item.id) else detail = item }, horizontalArrangement = Arrangement.spacedBy(11.dp),
                     verticalAlignment = Alignment.CenterVertically) {
+                    if (editing) {
+                        Checkbox(
+                            checked = item.id in selected,
+                            onCheckedChange = { checked -> if (checked) selected = selected + item.id else selected = selected - item.id },
+                        )
+                    }
                     Cover(item.coverPath, if (item.audio) Modifier.size(68.dp) else Modifier.size(94.dp, 64.dp), thumbnail = true)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -76,11 +113,13 @@ internal fun LibraryPage(items: List<MediaItem>, model: CollectorViewModel, larg
                             color = Secondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton({ useFile(item, false) }) { Text("打开") }
-                    TextButton({ useFile(item, true) }) { Text("分享") }
-                    TextButton({ detail = item }) { Text("详情") }
-                    TextButton({ delete = item }) { Text("删除") }
+                if (!editing) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton({ useFile(item, false) }) { Text("打开") }
+                        TextButton({ useFile(item, true) }) { Text("分享") }
+                        TextButton({ detail = item }) { Text("详情") }
+                        TextButton({ deleting = listOf(item) }) { Text("删除") }
+                    }
                 }
             }
         }
@@ -101,10 +140,27 @@ internal fun LibraryPage(items: List<MediaItem>, model: CollectorViewModel, larg
                 }
             }, confirmButton = { TextButton({ detail = null }) { Text("完成") } })
     }
-    delete?.let { item ->
-        AlertDialog(onDismissRequest = { delete = null }, title = { Text("删除手机中的文件？") }, text = { Text(item.fileName) },
-            confirmButton = { TextButton({ delete = null; model.deleteMedia(item) }) { Text("删除文件") } },
-            dismissButton = { TextButton({ delete = null }) { Text("取消") } })
+    deleting.takeIf { it.isNotEmpty() }?.let { targets ->
+        val count = targets.size
+        AlertDialog(
+            onDismissRequest = { deleting = emptyList() },
+            title = { Text(if (count == 1) "删除手机中的文件？" else "删除选中的 $count 个文件？") },
+            text = {
+                Text(if (count == 1) targets.first().fileName else "将同时删除手机中的文件和对应资料库记录，且无法撤销。")
+            },
+            confirmButton = {
+                TextButton({
+                    val selectedTargets = targets
+                    deleting = emptyList()
+                    if (editing) {
+                        editing = false
+                        selected = emptySet()
+                        model.deleteMedia(selectedTargets)
+                    } else model.deleteMedia(selectedTargets.first())
+                }) { Text("删除文件") }
+            },
+            dismissButton = { TextButton({ deleting = emptyList() }) { Text("取消") } },
+        )
     }
 }
 

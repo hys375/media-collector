@@ -67,6 +67,10 @@ class SettingsRequest(Payload):
     default_audio_quality: AudioQuality | None = None
 
 
+class BulkDeleteRequest(Payload):
+    ids: Annotated[list[UUID], Field(min_length=1, max_length=1000)]
+
+
 class Inspections:
     def __init__(self):
         self.entries = OrderedDict()
@@ -296,6 +300,17 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
     def retry_download(task_id: UUID, request: Request):
         return request.app.state.downloads.retry(task_id.hex)
 
+    @app.post("/api/downloads/batch-delete")
+    def delete_downloads(payload: BulkDeleteRequest, request: Request):
+        deleted, failed = [], []
+        for item_id in dict.fromkeys(payload.ids):
+            try:
+                request.app.state.downloads.delete(item_id.hex)
+                deleted.append(item_id.hex)
+            except MediaError as exc:
+                failed.append({"id": item_id.hex, "detail": str(exc)})
+        return {"deleted": len(deleted), "deleted_ids": deleted, "failed": failed}
+
     @app.delete("/api/downloads/{task_id}")
     def delete_download(task_id: UUID, request: Request):
         request.app.state.downloads.delete(task_id.hex)
@@ -351,6 +366,18 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
         video = {**task, "canonical_url": url, "video_id": media["source_id"], "video_title": media["title"],
                  "uploader": media["creator"], "thumbnail": media["thumbnail"], "duration": media["duration"]}
         return manager.create(url, video, task["quality"], False)
+
+    @app.post("/api/library/batch-delete")
+    def delete_library(payload: BulkDeleteRequest):
+        deleted, failed = [], []
+        for item_id in dict.fromkeys(payload.ids):
+            try:
+                if not db.delete_media(item_id.hex):
+                    raise MediaError("找不到这条媒体记录。", 404)
+                deleted.append(item_id.hex)
+            except MediaError as exc:
+                failed.append({"id": item_id.hex, "detail": str(exc)})
+        return {"deleted": len(deleted), "deleted_ids": deleted, "failed": failed}
 
     @app.delete("/api/library/{item_id}")
     def delete_media(item_id: UUID):

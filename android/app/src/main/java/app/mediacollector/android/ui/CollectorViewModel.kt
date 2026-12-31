@@ -155,6 +155,50 @@ class CollectorViewModel(application: Application) : AndroidViewModel(applicatio
     fun deleteTask(id: String) = perform { repo.deleteTask(id) }
     fun deleteMedia(item: MediaItem) = perform { repo.deleteMedia(item) }
 
+    fun deleteTasks(ids: Set<String>) = perform {
+        if (ids.isEmpty()) return@perform
+        var deleted = 0
+        var failed = 0
+        var firstError = ""
+        for (id in ids) {
+            try {
+                if (repo.deleteTask(id)) deleted++ else failed++
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                failed++
+                if (firstError.isEmpty()) firstError = friendlyError(failure)
+            }
+        }
+        messageChannel.send(when {
+            failed == 0 -> "已删除 $deleted 条任务记录"
+            deleted == 0 -> "删除失败：$firstError"
+            else -> "已删除 $deleted 条，$failed 条未能删除：$firstError"
+        })
+    }
+
+    fun deleteMedia(items: List<MediaItem>) = perform {
+        if (items.isEmpty()) return@perform
+        var deleted = 0
+        var failed = 0
+        var firstError = ""
+        for (item in items) {
+            try {
+                if (repo.deleteMedia(item)) deleted++ else failed++
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                failed++
+                if (firstError.isEmpty()) firstError = friendlyError(failure)
+            }
+        }
+        messageChannel.send(when {
+            failed == 0 -> "已删除 $deleted 条媒体"
+            deleted == 0 -> "删除失败：$firstError"
+            else -> "已删除 $deleted 条，$failed 条未能删除：$firstError"
+        })
+    }
+
     fun saveSettings(value: Settings) = perform {
         val proxy = value.proxy.trim()
         if (proxy.isNotBlank()) {

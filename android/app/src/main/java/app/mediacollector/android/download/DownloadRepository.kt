@@ -79,16 +79,18 @@ class DownloadRepository(
         dao.stop(id, task.attempt, Stage.cancelled.name, "", System.currentTimeMillis())
     }
 
-    suspend fun deleteTask(id: String) = withContext(Dispatchers.IO) {
+    suspend fun deleteTask(id: String): Boolean = withContext(Dispatchers.IO) {
         check(running.none { it.startsWith("$id#") }) { "任务正在结束，请稍后删除。" }
         val task = dao.task(id)
-        if (dao.deleteTask(id) == 1) {
+        val deleted = dao.deleteTask(id) == 1
+        if (deleted) {
             storage.work(id).deleteRecursively()
             if (task?.state != Stage.completed) File(context.filesDir, "covers/$id.jpg").delete()
         }
+        deleted
     }
 
-    suspend fun deleteMedia(item: MediaItem) = withContext(Dispatchers.IO) {
+    suspend fun deleteMedia(item: MediaItem): Boolean = withContext(Dispatchers.IO) {
         val uri = Uri.parse(item.uri)
         val removed = try {
             storage.remove(uri)
@@ -99,6 +101,7 @@ class DownloadRepository(
         check(removed) { "无法删除设备中的文件，媒体记录已保留。" }
         dao.deleteMedia(item.id)
         if (item.coverPath.isNotBlank()) File(item.coverPath).delete()
+        true
     }
 
     suspend fun execute(task: DownloadTask) = withContext(Dispatchers.IO) {

@@ -102,19 +102,23 @@
       </section>
 
       <section id="tasks-page" data-page="tasks" hidden>
-        <div class="page-heading heading-actions"><div><h1>下载任务</h1><p>查看队列与下载进度。关闭或刷新网页后，后台任务仍会继续。</p></div><a href="#home" class="button primary"><svg class="icon"><use href="#i-download"/></svg>新建下载</a></div>
+        <div class="page-heading heading-actions"><div><h1>下载任务</h1><p>查看队列与下载进度。关闭或刷新网页后，后台任务仍会继续。</p></div><div class="heading-buttons"><button type="button" id="tasks-edit" class="button secondary" disabled>编辑</button><a href="#home" class="button primary"><svg class="icon"><use href="#i-download"/></svg>新建下载</a></div></div>
         <section class="panel list-panel">
           <div class="panel-header"><div><h2>任务列表</h2><p id="task-total">正在加载任务</p></div><div class="filters">
             <label class="filter"><span>类型</span><select id="task-type"><option value="">全部媒体</option><option value="video">视频</option><option value="audio">音频</option></select></label>
             <label class="filter"><span>状态</span><select id="task-status"><option value="">全部任务</option><option value="active">进行中</option><option value="waiting">等待中</option><option value="downloading">下载中</option><option value="processing">处理中</option><option value="completed">已完成</option><option value="failed">失败</option><option value="cancelled">已取消</option><option value="interrupted">已中断</option></select></label>
           </div></div>
+          <div id="tasks-selection" class="selection-bar" hidden>
+            <div class="selection-summary"><strong id="tasks-selected-count">已选择 0 项</strong><span id="tasks-selection-hint"></span></div>
+            <div class="selection-actions"><button type="button" id="tasks-select-all" class="button secondary">全选</button><button type="button" id="tasks-delete-selected" class="button danger" disabled>删除选中 (0)</button></div>
+          </div>
           <div id="tasks-list" class="task-list" aria-busy="true"></div>
           <div class="pagination" id="tasks-pagination" hidden></div>
         </section>
       </section>
 
       <section id="history-page" data-page="history" hidden>
-        <div class="page-heading"><h1>媒体资料库</h1><p>查找已保存的视频和音频，查看来源与文件位置。</p></div>
+        <div class="page-heading heading-actions"><div><h1>媒体资料库</h1><p>查找已保存的视频和音频，查看来源与文件位置。</p></div><div class="heading-buttons"><button type="button" id="history-edit" class="button secondary" disabled>编辑</button></div></div>
         <section class="panel list-panel">
           <div class="panel-header"><div><h2>已保存媒体</h2><p id="history-total">正在加载资料库</p></div>
             <div class="filters library-filters">
@@ -124,6 +128,10 @@
               <label class="filter"><span>格式</span><select id="library-format"><option value="">全部格式</option></select></label>
               <label class="filter"><span>排序</span><select id="library-sort"><option value="newest">最新下载</option><option value="oldest">最早下载</option></select></label>
             </div>
+          </div>
+          <div id="history-selection" class="selection-bar" hidden>
+            <div class="selection-summary"><strong id="history-selected-count">已选择 0 项</strong><span id="history-selection-hint">删除后仅移除资料库记录，磁盘上的媒体文件会保留。</span></div>
+            <div class="selection-actions"><button type="button" id="history-select-all" class="button secondary">全选</button><button type="button" id="history-delete-selected" class="button danger" disabled>删除选中 (0)</button></div>
           </div>
           <div id="history-list" class="task-list library-grid" aria-busy="true"></div>
           <div class="pagination" id="history-pagination" hidden></div>

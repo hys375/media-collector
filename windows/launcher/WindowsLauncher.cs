@@ -43,7 +43,7 @@ internal static class WindowsLauncher
     {
         string project = AppDomain.CurrentDomain.BaseDirectory;
         bool embeddedPython = File.Exists(Path.Combine(project, "runtime", "python", "python.exe"));
-        bool fullEdition = embeddedPython && Directory.Exists(Path.Combine(project, "runtime", "webview2"));
+        bool fullEdition = embeddedPython && File.Exists(Path.Combine(project, "runtime", "webview2", "msedgewebview2.exe"));
         Title = fullEdition ? "Media Collector 完整版" : "Media Collector";
         bool firstInstance;
         string mutex = fullEdition ? @"Local\MediaCollector.Full" : embeddedPython ? @"Local\MediaCollector.Installed" : @"Local\VideoCollector.Desktop";
@@ -119,7 +119,7 @@ internal sealed class DesktopWindow : Form
         service = new DesktopService(project);
         profileDirectory = Path.Combine(project, "data", "desktop-profile");
         string fixedRuntime = Path.Combine(project, "runtime", "webview2");
-        browserDirectory = service.IsPortable && Directory.Exists(fixedRuntime) ? fixedRuntime : null;
+        browserDirectory = service.IsPortable && File.Exists(Path.Combine(fixedRuntime, "msedgewebview2.exe")) ? fixedRuntime : null;
         appearance = new WindowAppearance(Path.Combine(project, "data", "desktop-theme.txt"));
         Text = WindowsLauncher.Title;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);

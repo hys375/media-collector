@@ -11,6 +11,10 @@ const retryable = new Set(["failed", "cancelled", "interrupted"]);
 const qualityLabels = {best: "最佳可用", "1080": "1080P", "720": "720P", "480": "480P"};
 const limit = 20;
 const offsets = {tasks: 0, history: 0};
+const selections = {
+  tasks: {editing: false, selected: new Set(), items: [], busy: false},
+  history: {editing: false, selected: new Set(), items: [], busy: false},
+};
 const requests = new Set();
 let page = "home";
 let mediaMode = "video";
@@ -412,14 +416,126 @@ async function taskAction(task, action, trigger) {
   }
 }
 
+function selectableItems(view, items) {
+  return items.filter((item) => view === "history" || !activeStatuses.has(item.status));
+}
+
+function syncSelection(view, items) {
+  const state = selections[view];
+  if (!state) return;
+  state.items = items;
+  const allowed = new Set(selectableItems(view, items).map((item) => item.id));
+  for (const id of [...state.selected]) if (!allowed.has(id)) state.selected.delete(id);
+}
+
+function updateSelectionUI(view) {
+  const state = selections[view];
+  if (!state) return;
+  const allowed = selectableItems(view, state.items);
+  const allSelected = allowed.length > 0 && allowed.every((item) => state.selected.has(item.id));
+  const edit = $(`${view}-edit`);
+  edit.textContent = state.editing ? "完成" : "编辑";
+  edit.disabled = state.busy || (!state.editing && state.items.length === 0);
+  edit.setAttribute("aria-pressed", String(state.editing));
+  $(`${view}-selection`).hidden = !state.editing;
+  $(`${view}-selected-count`).textContent = `已选择 ${state.selected.size} 项`;
+  const selectAll = $(`${view}-select-all`);
+  selectAll.textContent = allSelected ? "取消全选" : "全选";
+  selectAll.disabled = state.busy || allowed.length === 0;
+  const remove = $(`${view}-delete-selected`);
+  remove.disabled = state.busy || state.selected.size === 0;
+  remove.textContent = state.busy ? "正在删除…" : `删除选中 (${state.selected.size})`;
+  if (view === "tasks") {
+    $("tasks-selection-hint").textContent = state.items.some((item) => activeStatuses.has(item.status))
+      ? "进行中的任务结束后才可删除其记录，其余记录可批量删除。" : "可选择当前列表中的任务记录进行批量删除。";
+  }
+}
+
+function renderSelection(view) {
+  const state = selections[view];
+  if (state) renderRows($(`${view}-list`), state.items, view);
+}
+
+function toggleEditing(view) {
+  const state = selections[view];
+  if (!state || state.busy) return;
+  state.editing = !state.editing;
+  state.selected.clear();
+  renderSelection(view);
+}
+
+function toggleSelection(view, id) {
+  const state = selections[view];
+  if (!state || !state.editing || state.busy) return;
+  if (!selectableItems(view, state.items).some((item) => item.id === id)) return;
+  if (state.selected.has(id)) state.selected.delete(id);
+  else state.selected.add(id);
+  renderSelection(view);
+}
+
+function toggleSelectAll(view) {
+  const state = selections[view];
+  if (!state || !state.editing || state.busy) return;
+  const allowed = selectableItems(view, state.items);
+  const allSelected = allowed.length > 0 && allowed.every((item) => state.selected.has(item.id));
+  state.selected = new Set(allSelected ? [] : allowed.map((item) => item.id));
+  renderSelection(view);
+}
+
+function clearSelection(view) {
+  selections[view]?.selected.clear();
+}
+
+async function bulkDelete(view) {
+  const state = selections[view];
+  if (!state || state.busy) return;
+  const ids = [...state.selected];
+  if (!ids.length) return;
+  const message = view === "tasks"
+    ? `确定删除选中的 ${ids.length} 条任务记录？关联的资料库记录会一同移除，磁盘上的媒体文件会保留。`
+    : `确定删除选中的 ${ids.length} 条媒体资料库记录？磁盘上的媒体文件会保留。`;
+  if (!window.confirm(message)) return;
+  state.busy = true;
+  renderSelection(view);
+  try {
+    const result = await api(`/${view === "tasks" ? "downloads" : "library"}/batch-delete`, "POST", {ids});
+    const failed = Array.isArray(result.failed) ? result.failed : [];
+    const succeeded = new Set(Array.isArray(result.deleted_ids) ? result.deleted_ids : []);
+    for (const id of succeeded) state.selected.delete(id);
+    if (failed.length) {
+      state.selected = new Set(failed.map((item) => item.id));
+      notify(`已删除 ${result.deleted || 0} 条，${failed.length} 条未能删除：${failed[0].detail || "未知错误"}`, true);
+    } else {
+      state.editing = false;
+      state.selected.clear();
+      notify(`已删除 ${result.deleted ?? ids.length} 条${view === "tasks" ? "任务记录" : "媒体记录"}`);
+    }
+  } catch (error) {
+    notify(error.message, true);
+  } finally {
+    state.busy = false;
+    renderSelection(view);
+    reload();
+  }
+}
+
 function taskRow(task, view) {
   const row = element("article", "task-row");
+  const selection = selections[view];
+  const editing = Boolean(selection?.editing);
+  const selected = Boolean(editing && selection.selected.has(task.id));
+  const selectable = view !== "tasks" || !activeStatuses.has(task.status);
+  if (editing) row.classList.add("selecting");
+  if (selected) row.classList.add("selected");
   const body = element("div", "task-body");
   const title = element("button", "link-button", task.video_title);
   title.type = "button";
   title.classList.add("task-title");
   title.dataset.control = `${task.id}-details`;
-  title.addEventListener("click", () => showDetails(task.id));
+  title.addEventListener("click", () => {
+    if (editing && selectable) toggleSelection(view, task.id);
+    else showDetails(task.id);
+  });
   const audio = task.media_type === "audio";
   const details = [audio ? `音频 · ${task.output_format.toUpperCase()}` : `视频 · ${qualityLabels[task.quality]}`,
     task.uploader, task.playlist_url ? `合集 · 已保存 ${task.finished_files} 个` : null].filter(Boolean);
@@ -463,10 +579,23 @@ function taskRow(task, view) {
     control.dataset.control = `${task.id}-${action}`;
     actions.append(control);
   };
-  if (view !== "home" && active) addAction("取消", "cancel", "close");
-  if (view !== "home" && retryable.has(task.status)) addAction("重试", "retry", "refresh");
-  if (view !== "home" && task.file_path) addAction("打开目录", "open-folder", "folder");
-  if (view === "tasks" && !active) addAction("删除记录", "delete", "trash");
+  if (!editing) {
+    if (view !== "home" && active) addAction("取消", "cancel", "close");
+    if (view !== "home" && retryable.has(task.status)) addAction("重试", "retry", "refresh");
+    if (view !== "home" && task.file_path) addAction("打开目录", "open-folder", "folder");
+    if (view === "tasks" && !active) addAction("删除记录", "delete", "trash");
+  }
+  if (editing) {
+    const checkbox = element("input", "select-check");
+    checkbox.type = "checkbox";
+    checkbox.checked = selected;
+    checkbox.disabled = selection.busy || !selectable;
+    checkbox.dataset.control = `${task.id}-select`;
+    checkbox.setAttribute("aria-label", `选择 ${task.video_title}`);
+    if (!selectable) checkbox.title = "进行中的任务结束后才可删除其记录";
+    checkbox.addEventListener("change", () => toggleSelection(view, task.id));
+    row.append(checkbox);
+  }
   row.append(cover(task), body, actions);
   return row;
 }
@@ -516,30 +645,53 @@ async function mediaAction(id, action, control) {
 }
 
 function libraryCard(item) {
-  const card = element("article", `library-card ${item.media_type}`);
+  const selection = selections.history;
+  const editing = selection.editing;
+  const selected = editing && selection.selected.has(item.id);
+  const card = element("article", `library-card ${item.media_type}${editing ? " selecting" : ""}${selected ? " selected" : ""}`);
   const title = element("button", "link-button task-title", item.title || "未命名媒体");
   title.type = "button";
   title.dataset.control = `${item.id}-details`;
-  title.addEventListener("click", () => showMediaDetails(item.id));
+  title.addEventListener("click", () => {
+    if (editing) toggleSelection("history", item.id);
+    else showMediaDetails(item.id);
+  });
   const info = element("div", "library-info");
   const labels = element("div", "library-labels");
   labels.append(element("span", "badge platform", platform(item.platform) || "其他"),
     element("span", "badge", item.file_format.toUpperCase()));
   info.append(labels, title, element("p", "video-meta", [item.creator, date(item.created_at)].filter(Boolean).join(" · ")));
-  const actions = element("div", "task-actions library-actions");
-  for (const [label, action, glyph] of [["目录", "open-folder", "folder"], ["重新下载", "redownload", "refresh"], ["删除", "delete", "trash"]]) {
-    if (action === "redownload" && item.source_url.startsWith("local:")) continue;
-    const control = button(label, (event) => mediaAction(item.id, action, event.currentTarget), {glyph});
-    control.dataset.control = `${item.id}-${action}`;
-    actions.append(control);
+  let actions = null;
+  if (editing) {
+    const checkbox = element("input", "select-check");
+    checkbox.type = "checkbox";
+    checkbox.checked = selected;
+    checkbox.disabled = selection.busy;
+    checkbox.dataset.control = `${item.id}-select`;
+    checkbox.setAttribute("aria-label", `选择 ${item.title || "未命名媒体"}`);
+    checkbox.addEventListener("change", () => toggleSelection("history", item.id));
+    card.append(checkbox);
+  } else {
+    actions = element("div", "task-actions library-actions");
+    for (const [label, action, glyph] of [["目录", "open-folder", "folder"], ["重新下载", "redownload", "refresh"], ["删除", "delete", "trash"]]) {
+      if (action === "redownload" && item.source_url.startsWith("local:")) continue;
+      const control = button(label, (event) => mediaAction(item.id, action, event.currentTarget), {glyph});
+      control.dataset.control = `${item.id}-${action}`;
+      actions.append(control);
+    }
   }
-  card.append(cover(item), info, actions);
+  card.append(cover(item), info);
+  if (actions) card.append(actions);
   return card;
 }
 
 function renderRows(node, items, view) {
+  if (selections[view]) syncSelection(view, items);
+  updateSelectionUI(view);
   node.setAttribute("aria-busy", "false");
-  const snapshot = JSON.stringify(items);
+  const state = selections[view];
+  const selectionKey = state ? `${state.editing ? "edit" : "view"}:${state.busy ? "busy" : ""}:${[...state.selected].sort().join(",")}` : "";
+  const snapshot = `${JSON.stringify(items)}|${selectionKey}`;
   if (node.dataset.snapshot === snapshot) return;
   node.dataset.snapshot = snapshot;
   const focused = node.contains(document.activeElement) ? document.activeElement.dataset.control : null;
@@ -559,7 +711,12 @@ function pagination(view, total) {
   if (node.dataset.snapshot === snapshot) return;
   node.dataset.snapshot = snapshot;
   node.hidden = total <= limit && offset === 0;
-  const navigate = (step) => { offsets[view] += step * limit; reload(); };
+  const navigate = (step) => {
+    clearSelection(view);
+    renderSelection(view);
+    offsets[view] += step * limit;
+    reload();
+  };
   const label = `第 ${Math.floor(offset / limit) + 1} / ${Math.max(1, Math.ceil(total / limit))} 页`;
   node.replaceChildren(button("上一页", () => navigate(-1), {disabled: offset === 0}), element("span", "", label),
     button("下一页", () => navigate(1), {disabled: offset + limit >= total}));
@@ -752,6 +909,11 @@ function route() {
   page = Object.hasOwn(pages, hash) ? hash : "home";
   for (const section of document.querySelectorAll("[data-page]")) section.hidden = section.dataset.page !== page;
   if (page !== previousPage) {
+    for (const view of Object.keys(selections)) {
+      selections[view].editing = false;
+      selections[view].selected.clear();
+      updateSelectionUI(view);
+    }
     pageTransition?.cancel();
     if (!document.documentElement.hasAttribute("data-desktop-boot") &&
         !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -775,13 +937,29 @@ function route() {
   reload();
 }
 
+for (const view of ["tasks", "history"]) {
+  $(`${view}-edit`).addEventListener("click", () => toggleEditing(view));
+  $(`${view}-select-all`).addEventListener("click", () => toggleSelectAll(view));
+  $(`${view}-delete-selected`).addEventListener("click", () => bulkDelete(view));
+}
 for (const id of ["task-type", "task-status", "history-platform", "library-type", "library-format", "library-sort"]) {
-  $(id).addEventListener("change", () => { offsets[id.startsWith("task-") ? "tasks" : "history"] = 0; reload(); });
+  const view = id.startsWith("task-") ? "tasks" : "history";
+  $(id).addEventListener("change", () => {
+    clearSelection(view);
+    renderSelection(view);
+    offsets[view] = 0;
+    reload();
+  });
 }
 let searchTimer;
 $("library-query").addEventListener("input", () => {
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { offsets.history = 0; reload(); }, 250);
+  searchTimer = setTimeout(() => {
+    clearSelection("history");
+    renderSelection("history");
+    offsets.history = 0;
+    reload();
+  }, 250);
 });
 window.addEventListener("hashchange", route);
 route();

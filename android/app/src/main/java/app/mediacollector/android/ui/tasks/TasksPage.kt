@@ -17,21 +17,60 @@ import app.mediacollector.android.ui.*
 @Composable
 internal fun TasksPage(tasks: List<DownloadTask>, model: CollectorViewModel, largeLayout: Boolean) {
     var onlyActive by rememberSaveable { mutableStateOf(false) }
-    var delete by remember { mutableStateOf<DownloadTask?>(null) }
+    var editing by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(emptySet<String>()) }
+    var deleting by remember { mutableStateOf<List<DownloadTask>>(emptyList()) }
     val active = tasks.count { it.state.active }
     val visible = if (onlyActive) tasks.filter { it.state.active } else tasks
+    val selectableIds = visible.filter { !it.state.active }.map { it.id }.toSet()
+    val allSelected = selectableIds.isNotEmpty() && selected.containsAll(selectableIds)
+
+    LaunchedEffect(visible, editing) {
+        if (editing) selected = selected.intersect(selectableIds)
+    }
+    fun toggle(id: String, checked: Boolean) {
+        selected = if (checked) selected + id else selected - id
+    }
+
     PageGrid(largeLayout) {
-        fullWidthItem { Heading("下载任务", if (active > 0) "$active 个任务等待或进行中" else "查看处理进度和任务记录。") }
+        fullWidthItem {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                Box(Modifier.weight(1f)) {
+                    Heading("下载任务", if (active > 0) "$active 个任务等待或进行中" else "查看处理进度和任务记录。")
+                }
+                TextButton(
+                    onClick = { editing = !editing; selected = emptySet() },
+                    enabled = editing || tasks.isNotEmpty(),
+                ) { Text(if (editing) "完成" else "编辑") }
+            }
+        }
         fullWidthItem {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(!onlyActive, { onlyActive = false }, { Text("全部任务") })
                 FilterChip(onlyActive, { onlyActive = true }, { Text("待处理") })
             }
         }
+        if (editing) fullWidthItem {
+            SelectionBar(
+                selectedCount = selected.size,
+                allSelected = allSelected,
+                canSelectAll = selectableIds.isNotEmpty(),
+                onToggleAll = { selected = if (allSelected) emptySet() else selectableIds },
+                onDelete = { deleting = visible.filter { it.id in selected } },
+                hint = if (visible.any { it.state.active }) "进行中的任务结束后才可删除记录。" else "",
+            )
+        }
         if (visible.isEmpty()) fullWidthItem { Empty("暂无任务", "在首页解析链接后，下载任务会显示在这里。") }
         items(visible, key = { it.id }) { task ->
             Panel {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (editing) {
+                        Checkbox(
+                            checked = task.id in selected,
+                            onCheckedChange = { toggle(task.id, it) },
+                            enabled = !task.state.active,
+                        )
+                    }
                     Cover(task.coverPath, Modifier.size(66.dp, 54.dp), thumbnail = true)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(task.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -49,18 +88,34 @@ internal fun TasksPage(tasks: List<DownloadTask>, model: CollectorViewModel, lar
                     task.eta?.let { "剩余 ${timeText(it)}" }, task.bytes?.let { sizeText(it) }).filter(String::isNotBlank)
                 if (stats.isNotEmpty()) Text(stats.joinToString(" · "), color = Secondary, style = MaterialTheme.typography.bodySmall)
                 if (task.error.isNotBlank()) Text(task.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (task.state.active) TextButton({ model.cancel(task.id) }) { Text("取消任务") }
-                    if (task.state.retryable) TextButton({ model.retry(task.id) }) { Text("重试") }
-                    if (!task.state.active) TextButton({ delete = task }) { Text("删除记录") }
+                if (!editing) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (task.state.active) TextButton({ model.cancel(task.id) }) { Text("取消任务") }
+                        if (task.state.retryable) TextButton({ model.retry(task.id) }) { Text("重试") }
+                        if (!task.state.active) TextButton({ deleting = listOf(task) }) { Text("删除记录") }
+                    }
                 }
             }
         }
     }
-    delete?.let { task ->
-        AlertDialog(onDismissRequest = { delete = null }, title = { Text("删除任务记录？") },
-            text = { Text("已保存的媒体文件仍可在资料库管理。") },
-            confirmButton = { TextButton({ delete = null; model.deleteTask(task.id) }) { Text("删除记录") } },
-            dismissButton = { TextButton({ delete = null }) { Text("取消") } })
+    deleting.takeIf { it.isNotEmpty() }?.let { targets ->
+        val count = targets.size
+        AlertDialog(onDismissRequest = { deleting = emptyList() }, title = { Text("删除任务记录？") },
+            text = {
+                Text(if (count == 1) "已保存的媒体文件仍可在资料库管理。" else
+                    "确定删除选中的 $count 条任务记录？已保存的媒体文件仍可在资料库管理。")
+            },
+            confirmButton = {
+                TextButton({
+                    val ids = targets.map { it.id }
+                    deleting = emptyList()
+                    if (editing) {
+                        editing = false
+                        selected = emptySet()
+                        model.deleteTasks(ids.toSet())
+                    } else model.deleteTask(ids.first())
+                }) { Text(if (count == 1) "删除记录" else "删除 $count 条") }
+            },
+            dismissButton = { TextButton({ deleting = emptyList() }) { Text("取消") } })
     }
 }
