@@ -21,6 +21,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.mediacollector.android.R
 import app.mediacollector.android.data.MediaGroup
@@ -34,6 +35,7 @@ internal fun HomePage(state: HomeState, groups: List<MediaGroup>, model: Collect
     val focus = LocalFocusManager.current
     val inspect = { focus.clearFocus(); model.inspect() }
     var managingGroups by remember { mutableStateOf(false) }
+    var pickingGroup by remember { mutableStateOf(false) }
     PageGrid(largeLayout, twoColumns = state.info != null) {
         fullWidthItem {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
@@ -53,8 +55,6 @@ internal fun HomePage(state: HomeState, groups: List<MediaGroup>, model: Collect
                         shape = SegmentedButtonDefaults.itemShape(1, 2),
                         icon = { Icon(painterResource(R.drawable.ic_music), null, Modifier.size(18.dp)) }) { Text("音频提取") }
                 }
-                Choice("保存到分组", state.groupId ?: UNGROUPED, groupOptions(groups),
-                    { model.chooseGroup(if (it == UNGROUPED) null else it) }, Modifier.fillMaxWidth())
                 val local = state.localVideo
                 if (local != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -88,7 +88,23 @@ internal fun HomePage(state: HomeState, groups: List<MediaGroup>, model: Collect
                         Text(if (state.parsing) "正在解析" else "解析链接")
                     }
                 }
-                TextButton(selectVideo, enabled = !state.adding) { Text("选择本地视频") }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(selectVideo, enabled = !state.adding) { Text("选择本地视频") }
+                    OutlinedButton(
+                        onClick = { pickingGroup = true },
+                        enabled = !state.adding,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text("分组：", color = Secondary, style = MaterialTheme.typography.labelMedium)
+                        Text(groupName(groups, state.groupId), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 150.dp))
+                    }
+                }
                 if (state.error.isNotBlank()) Text(state.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
         }
@@ -128,6 +144,17 @@ internal fun HomePage(state: HomeState, groups: List<MediaGroup>, model: Collect
         if (state.info == null && state.localVideo == null && !state.parsing) {
             item { Text("支持 Bilibili 及部分 yt-dlp 兼容站点。请仅保存有权下载的内容。", color = Secondary, style = MaterialTheme.typography.bodySmall) }
         }
+    }
+    if (pickingGroup) {
+        GroupPickerDialog(
+            groups = groups,
+            selectedId = state.groupId,
+            onConfirm = {
+                model.chooseGroup(it)
+                pickingGroup = false
+            },
+            onDismiss = { pickingGroup = false },
+        )
     }
     if (managingGroups) GroupManagerDialog(groups, model) { managingGroups = false }
 }

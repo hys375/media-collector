@@ -99,6 +99,46 @@ function notify(message, error = false) {
   toastTimeout = setTimeout(() => { toast.hidden = true; }, 4200);
 }
 
+let cancelConfirm = null;
+
+function askConfirm({title, message, confirmText = "删除", danger = true, iconName = "trash"}) {
+  const dialog = $("confirm-dialog");
+  return new Promise((resolve) => {
+    if (cancelConfirm) cancelConfirm();
+    $("confirm-title").textContent = title;
+    $("confirm-message").textContent = message;
+    const ok = $("confirm-ok");
+    const cancel = $("confirm-cancel");
+    ok.textContent = confirmText;
+    ok.className = `button ${danger ? "danger" : "primary"}`;
+    $("confirm-mark").replaceChildren(icon(iconName));
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      ok.removeEventListener("click", accept);
+      cancel.removeEventListener("click", decline);
+      dialog.removeEventListener("cancel", cancelEvent);
+      dialog.removeEventListener("click", backdrop);
+      cancelConfirm = null;
+      if (dialog.open) dialog.close();
+      resolve(value);
+    };
+    const accept = () => finish(true);
+    const decline = () => finish(false);
+    const cancelEvent = (event) => { event.preventDefault(); finish(false); };
+    const backdrop = (event) => { if (event.target === dialog) finish(false); };
+    cancelConfirm = () => finish(false);
+    ok.addEventListener("click", accept);
+    cancel.addEventListener("click", decline);
+    dialog.addEventListener("cancel", cancelEvent);
+    dialog.addEventListener("click", backdrop);
+    if (dialog.open) dialog.close();
+    dialog.showModal();
+    cancel.focus();
+  });
+}
+
 function showError(id, message = "") {
   const node = $(id);
   node.textContent = message;
@@ -440,7 +480,11 @@ $("close-dialog").addEventListener("click", () => $("task-dialog").close());
 async function taskAction(task, action, trigger) {
   if (requests.has(task.id)) return;
   const messages = {cancel: "已请求取消任务", retry: "已创建重试任务", delete: "已删除历史记录", "open-folder": "已打开保存目录"};
-  if (action === "delete" && !window.confirm("删除此任务记录？资料库中的媒体会保留，磁盘上的文件不会删除。")) return;
+  if (action === "delete" && !await askConfirm({
+    title: "删除任务记录？",
+    message: "删除后只会移除这条任务记录，资料库中的媒体和电脑中的文件都会保留。",
+    confirmText: "删除记录",
+  })) return;
   requests.add(task.id);
   trigger.disabled = true;
   try {
@@ -538,10 +582,14 @@ async function bulkDelete(view) {
   if (!state || state.busy) return;
   const ids = [...state.selected];
   if (!ids.length) return;
-  const message = view === "tasks"
-    ? `确定删除选中的 ${ids.length} 条任务记录？资料库中的媒体会保留，磁盘上的文件不会删除。`
-    : `确定删除选中的 ${ids.length} 条媒体资料库记录？磁盘上的媒体文件会保留。`;
-  if (!window.confirm(message)) return;
+  const confirmed = await askConfirm({
+    title: view === "tasks" ? "删除任务记录？" : "删除媒体文件？",
+    message: view === "tasks"
+      ? `确定删除选中的 ${ids.length} 条任务记录？资料库中的媒体和电脑中的文件都会保留。`
+      : `确定删除选中的 ${ids.length} 个媒体文件？将同时移除对应的资料库记录，删除后无法恢复。`,
+    confirmText: view === "tasks" ? "删除记录" : "删除文件",
+  });
+  if (!confirmed) return;
   state.busy = true;
   renderSelection(view);
   try {
@@ -555,7 +603,7 @@ async function bulkDelete(view) {
     } else {
       state.editing = false;
       state.selected.clear();
-      notify(`已删除 ${result.deleted ?? ids.length} 条${view === "tasks" ? "任务记录" : "媒体记录"}`);
+      notify(`已删除 ${result.deleted ?? ids.length} ${view === "tasks" ? "条任务记录" : "个媒体文件"}`);
     }
   } catch (error) {
     notify(error.message, true);
@@ -834,7 +882,11 @@ async function renderGroupManager() {
       }
     }, {style: "secondary"});
     const remove = button("删除", async () => {
-      if (!window.confirm(`删除分组「${group.name}」？其中的任务和媒体不会被删除，将变为未分组。`)) return;
+      if (!await askConfirm({
+        title: "删除分组？",
+        message: `删除分组「${group.name}」？其中的任务和媒体不会被删除，将变为未分组。`,
+        confirmText: "删除分组",
+      })) return;
       remove.disabled = true;
       showError("group-manager-error");
       try {
@@ -865,7 +917,11 @@ async function openGroupManager() {
 }
 
 async function mediaAction(id, action, control) {
-  if (action === "delete" && !window.confirm("删除这条媒体记录？磁盘文件会保留。")) return;
+  if (action === "delete" && !await askConfirm({
+    title: "删除本地文件？",
+    message: "将同时删除这条媒体的资料库记录和电脑中的本地文件，删除后无法恢复。",
+    confirmText: "删除文件",
+  })) return;
   control.disabled = true;
   try {
     if (action === "delete") await api(`/library/${id}`, "DELETE");
@@ -874,7 +930,7 @@ async function mediaAction(id, action, control) {
       notify("已加入下载队列");
       offsets.tasks = 0;
       location.hash = "tasks";
-    } else if (action === "delete") notify("已删除媒体记录");
+    } else if (action === "delete") notify("已删除媒体文件");
   } catch (error) { notify(error.message, true); }
   finally { control.disabled = false; reload(); }
 }

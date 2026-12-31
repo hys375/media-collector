@@ -142,8 +142,14 @@ class AudioApiTests(unittest.TestCase):
         latest = library["items"][1]
         self.assertIn(" (2).mp3", latest["file_path"])
         self.assertEqual(self.client.get(f"/api/library/{latest['id']}/cover").content, COVER)
+        media_path, cover_path = Path(latest["file_path"]), Path(latest["thumbnail_path"])
+        self.assertTrue(media_path.is_file())
+        self.assertTrue(cover_path.is_file())
         self.assertEqual(self.client.delete(f"/api/library/{latest['id']}").status_code, 200)
-        self.assertTrue(Path(latest["file_path"]).is_file())
+        self.assertFalse(media_path.exists())
+        self.assertFalse(cover_path.exists())
+        self.assertEqual(self.client.get(f"/api/library/{latest['id']}/cover").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/library/{latest['id']}").status_code, 404)
 
     def test_shared_queue_cancellation_and_retry_options(self):
         audio = self.submit(title="Slow")

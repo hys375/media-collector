@@ -383,6 +383,15 @@ dialog::backdrop { background: var(--backdrop); }
 .media-editor label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
 .media-editor input, .media-editor select { width: 100%; }
 .dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.confirm-dialog { width: min(470px, calc(100% - 22px)); padding: 0; overflow: hidden; border-radius: 14px; }
+.confirm-body { display: flex; align-items: flex-start; gap: 13px; padding: 20px 20px 12px; }
+.confirm-mark { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px; color: var(--red); background: var(--error-surface); border: 1px solid var(--error-border); }
+.confirm-mark .icon { width: 20px; height: 20px; }
+.confirm-copy { display: grid; gap: 5px; min-width: 0; }
+.confirm-copy h2 { margin: 0; font-size: 17px; line-height: 1.4; }
+.confirm-copy p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 20px 19px; }
+.confirm-actions .button { min-width: 82px; }
 .group-manager { display: grid; gap: 10px; }
 .group-create { display: flex; flex-wrap: wrap; gap: 8px; }
 .group-create input { flex: 1 1 220px; width: auto; }

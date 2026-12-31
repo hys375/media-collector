@@ -304,7 +304,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(library.json()["deleted"], 1)
         self.assertEqual([item["id"] for item in library.json()["failed"]], [missing])
         self.assertEqual(self.client.get("/api/library?limit=10").json()["total"], 1)
-        self.assertTrue(all(path.exists() for path in files))
+        self.assertFalse(files[0].exists())
+        self.assertTrue(files[1].exists())
 
         active = self.create("Slow")
         self.wait_for(active, lambda task: task["progress"] == 25)
@@ -320,11 +321,38 @@ class ApiTests(unittest.TestCase):
         self.assertIsNone(remaining["items"][0]["task_id"])
         for task_id in (first, second):
             self.assertEqual(self.client.get(f"/api/downloads/{task_id}").status_code, 404)
-        self.assertTrue(all(path.exists() for path in files))
+        self.assertTrue(files[1].exists())
         self.assertEqual(self.client.post("/api/downloads/batch-delete", json={"ids": []}).status_code, 422)
         self.assertEqual(self.client.post("/api/library/batch-delete", json={"ids": []}).status_code, 422)
         self.assertEqual(self.client.post(f"/api/downloads/{active}/cancel").status_code, 202)
         self.wait_for(active, lambda task: task["status"] == "cancelled")
+
+    def test_library_delete_keeps_record_when_local_file_cannot_be_removed(self):
+        task = self.create("Locked")
+        self.wait_for(task, lambda item: item["status"] == "completed")
+        media = self.client.get("/api/library?limit=10").json()["items"][0]
+        path = Path(media["file_path"])
+        original_unlink = Path.unlink
+
+        def locked(target, *args, **kwargs):
+            if target == path:
+                raise PermissionError("file is in use")
+            return original_unlink(target, *args, **kwargs)
+
+        with patch.object(Path, "unlink", locked):
+            response = self.client.delete(f"/api/library/{media['id']}")
+            batch = self.client.post("/api/library/batch-delete", json={"ids": [media["id"]]})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("媒体记录已保留", response.json()["detail"])
+        self.assertEqual(batch.status_code, 200)
+        self.assertEqual(batch.json()["deleted"], 0)
+        self.assertEqual([item["id"] for item in batch.json()["failed"]], [media["id"]])
+        self.assertTrue(path.is_file())
+        self.assertEqual(self.client.get(f"/api/library/{media['id']}").status_code, 200)
+
+        self.assertEqual(self.client.delete(f"/api/library/{media['id']}").status_code, 200)
+        self.assertFalse(path.exists())
+        self.assertEqual(self.client.get(f"/api/library/{media['id']}").status_code, 404)
 
     def test_group_crud_assignment_edit_and_move(self):
         group = self.client.post("/api/groups", json={"name": "课程"}).json()

@@ -430,6 +430,40 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
             raise MediaError("找不到这条媒体记录。", 404)
         return media
 
+    def delete_media_record(item_id: str) -> bool:
+        """删除资料库记录及其本地文件；文件无法删除时保留记录。"""
+        media = db.media_item(item_id)
+        if not media:
+            return False
+        original = Path(media["file_path"])
+        cover = None
+        if media["thumbnail_path"]:
+            candidate = Path(media["thumbnail_path"])
+            sidecars = {name + ".cover" + candidate.suffix
+                        for name in (original.name, original.stem)}
+            if (candidate.name in sidecars
+                    and candidate.resolve().parent == original.resolve().parent):
+                cover = candidate
+        if original.exists():
+            if not original.is_file():
+                raise MediaError("本地文件路径不是普通文件，媒体记录已保留。", 409)
+            try:
+                original.unlink()
+            except OSError:
+                raise MediaError(
+                    "无法删除本地文件，媒体记录已保留。请检查文件是否被占用或程序是否有权限。",
+                    409,
+                ) from None
+        if not db.delete_media(item_id):
+            return False
+        if cover is not None:
+            try:
+                if cover.is_file():
+                    cover.unlink()
+            except OSError:
+                pass
+        return True
+
     @app.patch("/api/library/{item_id}")
     def update_media(item_id: UUID, payload: MediaUpdateRequest):
         fields = payload.model_dump(exclude_unset=True)
@@ -515,7 +549,7 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
         deleted, failed = [], []
         for item_id in dict.fromkeys(payload.ids):
             try:
-                if not db.delete_media(item_id.hex):
+                if not delete_media_record(item_id.hex):
                     raise MediaError("找不到这条媒体记录。", 404)
                 deleted.append(item_id.hex)
             except MediaError as exc:
@@ -524,7 +558,7 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
 
     @app.delete("/api/library/{item_id}")
     def delete_media(item_id: UUID):
-        if not db.delete_media(item_id.hex):
+        if not delete_media_record(item_id.hex):
             raise MediaError("找不到这条媒体记录。", 404)
         return {"deleted": True}
 
