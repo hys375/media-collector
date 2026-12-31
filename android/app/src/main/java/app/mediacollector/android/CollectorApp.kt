@@ -17,7 +17,7 @@ class CollectorApp : Application() {
     val engine by lazy { MediaEngine(this) }
     private val database by lazy {
         Room.databaseBuilder(this, CollectorDatabase::class.java, "collector.db")
-            .addMigrations(CollectorDatabase.MIGRATION_1_2).build()
+            .addMigrations(CollectorDatabase.MIGRATION_1_2, CollectorDatabase.MIGRATION_2_3).build()
     }
     val downloads by lazy { DownloadRepository(this, database, engine, storage) }
     val restored by lazy { process.async { downloads.restore() } }

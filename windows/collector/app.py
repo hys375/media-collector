@@ -55,6 +55,7 @@ class DownloadRequest(Payload):
     media_type: MediaType = "video"
     output_format: Literal["mp4", "auto", "mp3", "flac"] | None = None
     audio_quality: AudioQuality | None = None
+    group_id: UUID | None = None
 
 
 class SettingsRequest(Payload):
@@ -69,6 +70,30 @@ class SettingsRequest(Payload):
 
 class BulkDeleteRequest(Payload):
     ids: Annotated[list[UUID], Field(min_length=1, max_length=1000)]
+
+
+class GroupRequest(Payload):
+    name: Annotated[str, Field(min_length=1, max_length=40)]
+
+
+class AssignGroupRequest(Payload):
+    group_id: UUID | None = None
+
+
+class MediaUpdateRequest(Payload):
+    title: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    creator: Annotated[str, Field(max_length=200)] | None = None
+    group_id: UUID | None = None
+
+
+class MediaMoveRequest(Payload):
+    ids: Annotated[list[UUID], Field(min_length=1, max_length=1000)]
+    group_id: UUID | None = None
+
+
+class TasksMoveRequest(Payload):
+    ids: Annotated[list[UUID], Field(min_length=1, max_length=1000)]
+    group_id: UUID | None = None
 
 
 class Inspections:
@@ -198,6 +223,48 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
 
     app.mount("/assets", StaticFiles(directory=STATIC, check_dir=False), name="assets")
 
+    def group_hex(group_id: UUID | None) -> str | None:
+        if group_id is None:
+            return None
+        if db.group(group_id.hex) is None:
+            raise MediaError("所选分组不存在。", 404)
+        return group_id.hex
+
+    def require_group(group_id: UUID) -> dict:
+        group = db.group(group_id.hex)
+        if group is None:
+            raise MediaError("找不到这个分组。", 404)
+        return group
+
+    @app.get("/api/groups")
+    def list_groups():
+        return {"items": db.groups()}
+
+    @app.post("/api/groups", status_code=201)
+    def create_group(payload: GroupRequest):
+        try:
+            group = db.create_group(payload.name)
+        except ValueError as exc:
+            raise MediaError(str(exc), 409 if "已存在" in str(exc) else 422) from None
+        return {**group, "task_count": 0, "media_count": 0}
+
+    @app.patch("/api/groups/{group_id}")
+    def rename_group(group_id: UUID, payload: GroupRequest):
+        try:
+            group = db.rename_group(group_id.hex, payload.name)
+        except ValueError as exc:
+            raise MediaError(str(exc), 409 if "已存在" in str(exc) else 422) from None
+        if group is None:
+            raise MediaError("找不到这个分组。", 404)
+        counts = next((item for item in db.groups() if item["id"] == group_id.hex), {})
+        return {**group, "task_count": counts.get("task_count", 0), "media_count": counts.get("media_count", 0)}
+
+    @app.delete("/api/groups/{group_id}")
+    def delete_group(group_id: UUID):
+        if not db.delete_group(group_id.hex):
+            raise MediaError("找不到这个分组。", 404)
+        return {"deleted": True}
+
     @app.post("/api/videos/inspect")
     def inspect(payload: InspectRequest):
         with inspect_slots:
@@ -212,7 +279,7 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
 
     @app.post("/api/local-media", status_code=201)
     async def import_media(request: Request, name: Annotated[str, Query(min_length=1, max_length=260)],
-                           output: Literal["mp4", "mp3", "flac"]):
+                           output: Literal["mp4", "mp3", "flac"], group_id: UUID | None = None):
         if request.headers.get("content-type") != "application/octet-stream":
             raise MediaError("请选择要处理的本地视频。", 415)
         settings = db.settings()
@@ -240,8 +307,11 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
                             if written % (16 * 1024 * 1024) < len(chunk) and shutil.disk_usage(destination).free < 64 * 1024 * 1024:
                                 raise MediaError("磁盘剩余空间不足以处理这个视频。", 507)
                             await run_in_threadpool(file.write, chunk)
-                return await run_in_threadpool(local_media.save, source, name, output, destination, db,
-                                               settings["default_audio_quality"])
+                try:
+                    return await run_in_threadpool(local_media.save, source, name, output, destination, db,
+                                                   settings["default_audio_quality"], group_hex(group_id))
+                except ValueError as exc:
+                    raise MediaError(str(exc), 409) from None
             except OSError as exc:
                 if exc.errno == 28 or getattr(exc, "winerror", None) == 112:
                     raise MediaError("磁盘剩余空间不足以处理这个视频。", 507) from None
@@ -275,15 +345,21 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
                 raise MediaError("该视频未提供所选清晰度，请从解析结果中选择。")
         if payload.playlist and not video["playlist_url"]:
             raise MediaError("这条链接的解析结果没有可下载的合集。")
-        return request.app.state.downloads.create(video["url"], {**video, **options}, quality, payload.playlist)
+        try:
+            return request.app.state.downloads.create(
+                video["url"], {**video, **options}, quality, payload.playlist, group_hex(payload.group_id))
+        except ValueError as exc:
+            raise MediaError(str(exc), 409) from None
 
     @app.get("/api/downloads")
     def list_downloads(scope: Literal["all", "active", "history"] = "all", platform: Platform | None = None,
                        status: str | None = None, limit: Annotated[int, Query(ge=1, le=100)] = 30,
-                       offset: Annotated[int, Query(ge=0, le=10_000_000)] = 0, media_type: MediaType | None = None):
+                       offset: Annotated[int, Query(ge=0, le=10_000_000)] = 0, media_type: MediaType | None = None,
+                       group_id: UUID | None = None, ungrouped: bool = False):
         if status is not None and status not in (*ACTIVE, *TERMINAL, "waiting"):
             raise MediaError("任务状态筛选值无效。")
-        result = db.list(scope, platform, status, limit, offset, media_type)
+        result = db.list(scope, platform, status, limit, offset, media_type,
+                         group_id.hex if group_id else None, ungrouped)
         result["counts"] = {"active": db.list("active", None, None, 1, 0)["total"],
                             "completed": db.list("history", None, "completed", 1, 0)["total"]}
         return result
@@ -311,6 +387,23 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
                 failed.append({"id": item_id.hex, "detail": str(exc)})
         return {"deleted": len(deleted), "deleted_ids": deleted, "failed": failed}
 
+    @app.post("/api/downloads/move-group")
+    def move_downloads(payload: TasksMoveRequest):
+        group_id = group_hex(payload.group_id)
+        changed = []
+        for item_id in dict.fromkeys(payload.ids):
+            if db.set_task_group(item_id.hex, group_id) is None:
+                continue
+            changed.append(item_id.hex)
+        return {"updated": len(changed), "updated_ids": changed}
+
+    @app.patch("/api/downloads/{task_id}/group")
+    def update_download_group(task_id: UUID, payload: AssignGroupRequest):
+        task = db.set_task_group(task_id.hex, group_hex(payload.group_id))
+        if task is None:
+            raise MediaError("找不到这条下载任务。", 404)
+        return task
+
     @app.delete("/api/downloads/{task_id}")
     def delete_download(task_id: UUID, request: Request):
         request.app.state.downloads.delete(task_id.hex)
@@ -325,8 +418,10 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
                 file_format: Annotated[str | None, Query(pattern=r"^[a-z0-9]{1,12}$")] = None,
                 q: Annotated[str, Query(max_length=150)] = "", sort: Literal["newest", "oldest"] = "newest",
                 limit: Annotated[int, Query(ge=1, le=100)] = 20,
-                offset: Annotated[int, Query(ge=0, le=10_000_000)] = 0):
-        return db.library({"media_type": media_type, "platform": platform, "file_format": file_format},
+                offset: Annotated[int, Query(ge=0, le=10_000_000)] = 0,
+                group_id: UUID | None = None, ungrouped: bool = False):
+        return db.library({"media_type": media_type, "platform": platform, "file_format": file_format,
+                           "group_id": group_id.hex if group_id else None, "ungrouped": ungrouped},
                           q.strip(), sort == "oldest", limit, offset)
 
     def require_media(item_id: UUID) -> dict:
@@ -334,6 +429,34 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
         if not media:
             raise MediaError("找不到这条媒体记录。", 404)
         return media
+
+    @app.patch("/api/library/{item_id}")
+    def update_media(item_id: UUID, payload: MediaUpdateRequest):
+        fields = payload.model_dump(exclude_unset=True)
+        if "title" in fields:
+            fields["title"] = str(fields["title"] or "").strip()
+            if not fields["title"]:
+                raise MediaError("标题不能为空。", 422)
+        if "creator" in fields:
+            fields["creator"] = str(fields["creator"] or "").strip()
+        if "group_id" in fields:
+            fields["group_id"] = group_hex(fields["group_id"])
+        try:
+            media = db.update_media(item_id.hex, fields)
+        except ValueError as exc:
+            raise MediaError(str(exc), 409) from None
+        if media is None:
+            raise MediaError("找不到这条媒体记录。", 404)
+        return media
+
+    @app.post("/api/library/move-group")
+    def move_media_group(payload: MediaMoveRequest):
+        target = group_hex(payload.group_id)
+        updated = []
+        for item_id in dict.fromkeys(payload.ids):
+            if db.update_media(item_id.hex, {"group_id": target}) is not None:
+                updated.append(item_id.hex)
+        return {"updated": len(updated), "updated_ids": updated}
 
     @app.get("/api/library/{item_id}")
     def get_media(item_id: UUID):
@@ -359,13 +482,33 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
     def redownload_media(item_id: UUID, request: Request):
         media = require_media(item_id)
         manager = request.app.state.downloads
-        task = manager.require(media["task_id"])
-        url = media["source_url"] or task["url"]
+        task = db.get(media["task_id"]) if media["task_id"] else None
+        url = media["source_url"] or (task["url"] if task else "")
         if url.startswith("local:"):
             raise MediaError("请重新选择本地源视频。")
-        video = {**task, "canonical_url": url, "video_id": media["source_id"], "video_title": media["title"],
-                 "uploader": media["creator"], "thumbnail": media["thumbnail"], "duration": media["duration"]}
-        return manager.create(url, video, task["quality"], False)
+        if not url:
+            raise MediaError("这条媒体记录缺少来源链接。", 422)
+        if task:
+            quality = task["quality"]
+            options = {key: task.get(key) for key in ("media_type", "output_format", "audio_quality",
+                                                       "source_codec", "source_bitrate")}
+        else:
+            quality = "best"
+            media_type = media["media_type"]
+            output_format = media["file_format"] or ("mp3" if media_type == "audio" else "mp4")
+            if media_type == "audio":
+                output_format = output_format if output_format in {"mp3", "flac"} else "mp3"
+            else:
+                output_format = "mp4" if output_format == "mp4" else "auto"
+            options = {"media_type": media_type, "output_format": output_format, "audio_quality": None,
+                       "source_codec": media["source_codec"], "source_bitrate": media["source_bitrate"]}
+        video = {**(task or {}), "canonical_url": url, "video_id": media["source_id"],
+                 "video_title": media["title"], "uploader": media["creator"], "thumbnail": media["thumbnail"],
+                 "duration": media["duration"], **options}
+        try:
+            return manager.create(url, video, quality, False, group_hex(UUID(media["group_id"])) if media["group_id"] else None)
+        except ValueError as exc:
+            raise MediaError(str(exc), 409) from None
 
     @app.post("/api/library/batch-delete")
     def delete_library(payload: BulkDeleteRequest):

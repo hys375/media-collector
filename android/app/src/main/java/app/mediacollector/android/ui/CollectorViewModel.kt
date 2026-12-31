@@ -36,7 +36,8 @@ data class LocalVideo(val uri: Uri, val name: String)
 data class HomeState(
     val input: String = "", val info: MediaInfo? = null, val cover: String = "", val parsing: Boolean = false,
     val adding: Boolean = false, val audio: Boolean = false, val height: Int = 0,
-    val format: String = "mp3", val collection: Boolean = false, val error: String = "", val localVideo: LocalVideo? = null
+    val format: String = "mp3", val collection: Boolean = false, val error: String = "", val localVideo: LocalVideo? = null,
+    val groupId: String? = null
 )
 
 data class Environment(val extractor: String = "", val ffmpeg: String = "", val space: Long? = null, val checking: Boolean = false)
@@ -50,6 +51,7 @@ class CollectorViewModel(application: Application) : AndroidViewModel(applicatio
     val settings = dao.settings().map { it ?: Settings() }.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
     val tasks = dao.tasks().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val media = dao.media().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val groups = dao.groups().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val environment = MutableStateFlow(Environment())
     private val messageChannel = Channel<String>(Channel.BUFFERED)
     val messages = messageChannel.receiveAsFlow()
@@ -99,6 +101,7 @@ class CollectorViewModel(application: Application) : AndroidViewModel(applicatio
     fun chooseHeight(value: Int) { _home.update { it.copy(height = value) } }
     fun chooseFormat(value: String) { _home.update { it.copy(format = value) } }
     fun chooseCollection(value: Boolean) { _home.update { it.copy(collection = value) } }
+    fun chooseGroup(groupId: String?) { _home.update { it.copy(groupId = groupId) } }
 
     fun inspect() {
         val value = _home.value.input
@@ -130,9 +133,9 @@ class CollectorViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val output = if (selection.audio) selection.format else "mp4"
                 val local = selection.localVideo
-                if (local != null) repo.queueLocal(local.uri, local.name, output, settings.value)
+                if (local != null) repo.queueLocal(local.uri, local.name, output, settings.value, selection.groupId)
                 else repo.queue(checkNotNull(selection.info), output, selection.height, selection.collection,
-                    settings.value, selection.cover)
+                    settings.value, selection.cover, selection.groupId)
                 navigation.trySend("tasks")
                 DownloadService.start(app)
             } finally {
@@ -154,6 +157,40 @@ class CollectorViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun deleteTask(id: String) = perform { repo.deleteTask(id) }
     fun deleteMedia(item: MediaItem) = perform { repo.deleteMedia(item) }
+
+    fun createGroup(name: String) = perform {
+        repo.createGroup(name)
+        messageChannel.send("已创建分组")
+    }
+
+    fun renameGroup(id: String, name: String) = perform {
+        repo.renameGroup(id, name)
+        messageChannel.send("已更新分组名称")
+    }
+
+    fun deleteGroup(id: String) = perform {
+        if (repo.deleteGroup(id)) {
+            _home.update { if (it.groupId == id) it.copy(groupId = null) else it }
+            messageChannel.send("已删除分组，其中的任务和媒体已改为未分组")
+        } else messageChannel.send("分组不存在，可能已被删除。")
+    }
+
+    fun moveTasks(ids: Set<String>, groupId: String?) = perform {
+        if (ids.isEmpty()) return@perform
+        val updated = repo.moveTasks(ids, groupId)
+        messageChannel.send("已移动 $updated 条任务到「${groupName(groups.value, groupId)}」")
+    }
+
+    fun moveMedia(ids: Set<String>, groupId: String?) = perform {
+        if (ids.isEmpty()) return@perform
+        val updated = repo.moveMedia(ids, groupId)
+        messageChannel.send("已移动 $updated 条媒体到「${groupName(groups.value, groupId)}」")
+    }
+
+    fun editMedia(item: MediaItem, title: String, author: String, groupId: String?) = perform {
+        if (repo.editMedia(item, title, author, groupId)) messageChannel.send("已保存媒体资料")
+        else messageChannel.send("媒体记录不存在，可能已被删除。")
+    }
 
     fun deleteTasks(ids: Set<String>) = perform {
         if (ids.isEmpty()) return@perform

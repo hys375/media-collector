@@ -25,6 +25,9 @@ let latestSettings;
 let currentVideo;
 let currentInspection;
 let toastTimeout;
+let groups = [];
+let groupRevision = 0;
+let recentItems = [];
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -113,6 +116,7 @@ function connection(online) {
       if (page === "settings" && $("preferences").disabled) loadPreferences();
       if (page === "settings" || !$("app-version").textContent) loadSystem();
       if (page !== "settings" && !latestSettings) api("/settings").then((settings) => setSettings(settings)).catch(() => {});
+      loadGroups().catch(() => {});
     }
   }
 }
@@ -150,6 +154,45 @@ function formatBytes(bytes) {
 const dateFormatter = new Intl.DateTimeFormat("zh-CN", {dateStyle: "short", timeStyle: "short"});
 const date = (value) => value ? dateFormatter.format(new Date(value)) : "—";
 const platform = (value) => value === "Other" ? "其他" : value;
+
+function groupLabel(groupId) {
+  if (!groupId) return "未分组";
+  return groups.find((group) => group.id === groupId)?.name || "未知分组";
+}
+
+function fillGroupSelect(select, {filter = false} = {}) {
+  const previous = select.value;
+  const options = [new Option(filter ? "全部分组" : "未分组", "")];
+  if (filter) options.push(new Option("未分组", "__ungrouped"));
+  for (const group of groups) options.push(new Option(group.name, group.id));
+  select.replaceChildren(...options);
+  const values = new Set(options.map((option) => option.value));
+  select.value = values.has(previous) ? previous : "";
+}
+
+function syncGroupControls() {
+  for (const [id, filter] of [["home-group", false], ["tasks-move-group", false],
+    ["history-move-group", false], ["task-group", true], ["history-group", true]]) {
+    const select = $(id);
+    if (select) fillGroupSelect(select, {filter});
+  }
+}
+
+function renderCachedLists() {
+  for (const view of ["tasks", "history"]) {
+    if (selections[view].items.length) renderRows($(`${view}-list`), selections[view].items, view);
+  }
+  if (recentItems.length) renderRows($("recent-list"), recentItems, "home");
+}
+
+async function loadGroups() {
+  const data = await api("/groups");
+  groups = data.items;
+  groupRevision += 1;
+  syncGroupControls();
+  renderCachedLists();
+  return groups;
+}
 
 function clearPreview() {
   currentVideo = undefined;
@@ -222,7 +265,7 @@ function showPreview(video) {
       const options = isAudio ? {output_format: format.select.value,
         audio_quality: format.select.value === "mp3" ? audioQuality.select.value : null} : {quality: quality.select.value};
       await api("/downloads", "POST", {inspection_id: video.inspection_id, media_type: isAudio ? "audio" : "video",
-        playlist: checkbox.checked, ...options});
+        playlist: checkbox.checked, group_id: $("home-group").value || null, ...options});
       if (currentVideo === video) setVideoLink("");
       notify("已加入下载队列");
       location.hash = "tasks";
@@ -280,6 +323,7 @@ localFile.addEventListener("change", async () => {
   if (!file) return;
   const output = mediaMode === "video" ? "mp4" : (latestSettings?.default_audio_format || "mp3");
   const params = new URLSearchParams({name: file.name, output});
+  if ($("home-group").value) params.set("group_id", $("home-group").value);
   localButton.disabled = true;
   localStatus.textContent = output === "mp4" ? "正在保存 MP4 副本…" : `正在提取 ${output.toUpperCase()}…`;
   try {
@@ -373,6 +417,7 @@ async function showDetails(taskId) {
     const output = audio ? [task.output_format.toUpperCase(), task.output_format === "mp3" ?
       (task.audio_quality === "320" ? "320 kbps" : "高质量 VBR") : null].filter(Boolean).join(" · ") : qualityLabels[task.quality];
     detailRow(details, "下载设置", output);
+    detailRow(details, "分组", groupLabel(task.group_id));
     if (audio) detailRow(details, "原始音轨", audioDescription(task.source_codec, task.source_bitrate) || "未知");
     detailRow(details, "状态", statuses[task.status]);
     detailRow(details, "创建时间", date(task.created_at));
@@ -395,7 +440,7 @@ $("close-dialog").addEventListener("click", () => $("task-dialog").close());
 async function taskAction(task, action, trigger) {
   if (requests.has(task.id)) return;
   const messages = {cancel: "已请求取消任务", retry: "已创建重试任务", delete: "已删除历史记录", "open-folder": "已打开保存目录"};
-  if (action === "delete" && !window.confirm("删除此任务及关联的资料库记录？磁盘上的媒体文件会保留。")) return;
+  if (action === "delete" && !window.confirm("删除此任务记录？资料库中的媒体会保留，磁盘上的文件不会删除。")) return;
   requests.add(task.id);
   trigger.disabled = true;
   try {
@@ -445,9 +490,11 @@ function updateSelectionUI(view) {
   const remove = $(`${view}-delete-selected`);
   remove.disabled = state.busy || state.selected.size === 0;
   remove.textContent = state.busy ? "正在删除…" : `删除选中 (${state.selected.size})`;
+  const move = $(`${view}-move-selected`);
+  if (move) move.disabled = state.busy || state.selected.size === 0;
   if (view === "tasks") {
     $("tasks-selection-hint").textContent = state.items.some((item) => activeStatuses.has(item.status))
-      ? "进行中的任务结束后才可删除其记录，其余记录可批量删除。" : "可选择当前列表中的任务记录进行批量删除。";
+      ? "进行中的任务结束后才可批量移动分组或删除记录；其余记录可直接操作。" : "可选择当前列表中的任务记录进行批量移动或删除。";
   }
 }
 
@@ -492,7 +539,7 @@ async function bulkDelete(view) {
   const ids = [...state.selected];
   if (!ids.length) return;
   const message = view === "tasks"
-    ? `确定删除选中的 ${ids.length} 条任务记录？关联的资料库记录会一同移除，磁盘上的媒体文件会保留。`
+    ? `确定删除选中的 ${ids.length} 条任务记录？资料库中的媒体会保留，磁盘上的文件不会删除。`
     : `确定删除选中的 ${ids.length} 条媒体资料库记录？磁盘上的媒体文件会保留。`;
   if (!window.confirm(message)) return;
   state.busy = true;
@@ -510,6 +557,38 @@ async function bulkDelete(view) {
       state.selected.clear();
       notify(`已删除 ${result.deleted ?? ids.length} 条${view === "tasks" ? "任务记录" : "媒体记录"}`);
     }
+  } catch (error) {
+    notify(error.message, true);
+  } finally {
+    state.busy = false;
+    renderSelection(view);
+    reload();
+    loadGroups().catch(() => {});
+  }
+}
+
+async function bulkMoveGroup(view) {
+  const state = selections[view];
+  if (!state || state.busy) return;
+  const ids = [...state.selected];
+  if (!ids.length) return;
+  const target = $(`${view}-move-group`).value || null;
+  const endpoint = view === "tasks" ? "downloads" : "library";
+  state.busy = true;
+  renderSelection(view);
+  try {
+    const result = await api(`/${endpoint}/move-group`, "POST", {ids, group_id: target});
+    const updated = Number(result.updated || 0);
+    const updatedIds = new Set(Array.isArray(result.updated_ids) ? result.updated_ids : []);
+    if (updated === ids.length) {
+      state.selected.clear();
+      state.editing = false;
+      notify(`已移动 ${updated} 项到「${groupLabel(target)}」`);
+    } else {
+      state.selected = new Set(ids.filter((id) => !updatedIds.has(id)));
+      notify(`已移动 ${updated} 项，${ids.length - updated} 项未能移动`, true);
+    }
+    await loadGroups();
   } catch (error) {
     notify(error.message, true);
   } finally {
@@ -541,6 +620,7 @@ function taskRow(task, view) {
     task.uploader, task.playlist_url ? `合集 · 已保存 ${task.finished_files} 个` : null].filter(Boolean);
   const taskMeta = element("p", "video-meta");
   taskMeta.append(element("span", "", platform(task.platform)));
+  taskMeta.append(element("span", "badge group", groupLabel(task.group_id)));
   if (details.length) taskMeta.append(element("span", "", ` · ${details.join(" · ")}`));
   body.append(title, taskMeta);
   const active = activeStatuses.has(task.status);
@@ -623,10 +703,165 @@ async function showMediaDetails(id) {
     detailRow(list, "文件大小", item.file_size == null ? "—" : formatBytes(item.file_size));
     detailRow(list, "下载时间", date(item.created_at));
     detailRow(list, "文件位置", item.file_path);
+    detailRow(list, "分组", groupLabel(item.group_id));
     content.replaceChildren(element("h3", "", item.title || "未命名媒体"), list);
   } catch (error) {
     content.textContent = error.message;
   }
+}
+
+function showMediaEditor(item) {
+  const dialog = $("task-dialog");
+  const content = $("dialog-content");
+  $("dialog-title").textContent = "编辑媒体资料";
+  const form = element("form", "media-editor");
+  const titleLabel = element("label", "", "标题");
+  const titleInput = element("input");
+  titleInput.value = item.title || "";
+  titleInput.required = true;
+  titleInput.maxLength = 200;
+  titleLabel.append(titleInput);
+  const creatorLabel = element("label", "", "创作者");
+  const creatorInput = element("input");
+  creatorInput.value = item.creator || "";
+  creatorInput.maxLength = 200;
+  creatorLabel.append(creatorInput);
+  const groupLabelNode = element("label", "", "分组");
+  const groupSelect = element("select");
+  fillGroupSelect(groupSelect);
+  groupSelect.value = item.group_id || "";
+  groupLabelNode.append(groupSelect);
+  const error = element("p", "field-error");
+  error.id = "media-editor-error";
+  error.hidden = true;
+  const actions = element("div", "dialog-actions");
+  const cancel = element("button", "button secondary", "取消");
+  cancel.type = "button";
+  cancel.addEventListener("click", () => dialog.close());
+  const save = element("button", "button primary", "保存修改");
+  save.type = "submit";
+  actions.append(cancel, save);
+  form.append(titleLabel, creatorLabel, groupLabelNode, error, actions);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    showError("media-editor-error");
+    try {
+      await api(`/library/${item.id}`, "PATCH", {
+        title: titleInput.value.trim(),
+        creator: creatorInput.value.trim(),
+        group_id: groupSelect.value || null,
+      });
+      notify("已保存媒体资料");
+      dialog.close();
+      await loadGroups().catch(() => {});
+      reload();
+    } catch (failure) {
+      showError("media-editor-error", failure.message);
+    } finally {
+      save.disabled = false;
+    }
+  });
+  content.replaceChildren(form);
+  if (!dialog.open) dialog.showModal();
+}
+
+async function renderGroupManager() {
+  const content = $("dialog-content");
+  let data;
+  try {
+    const result = await api("/groups");
+    groups = result.items;
+    groupRevision += 1;
+    syncGroupControls();
+    renderCachedLists();
+    data = result.items;
+  } catch (error) {
+    content.textContent = error.message;
+    return;
+  }
+  const wrapper = element("div", "group-manager");
+  const createForm = element("form", "group-create");
+  const createInput = element("input");
+  createInput.placeholder = "新分组名称（最多 40 字）";
+  createInput.maxLength = 40;
+  createInput.required = true;
+  createInput.setAttribute("aria-label", "新分组名称");
+  const createButton = element("button", "button primary", "新建分组");
+  createButton.type = "submit";
+  createForm.append(createInput, createButton);
+  const error = element("p", "field-error");
+  error.id = "group-manager-error";
+  error.hidden = true;
+  createForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    createButton.disabled = true;
+    showError("group-manager-error");
+    try {
+      await api("/groups", "POST", {name: createInput.value});
+      notify("已创建分组");
+      await loadGroups();
+      await renderGroupManager();
+      reload();
+    } catch (failure) {
+      showError("group-manager-error", failure.message);
+      createButton.disabled = false;
+    }
+  });
+  const list = element("div", "group-list");
+  if (!data.length) list.append(emptyState("还没有分组", "输入名称创建一个分组，用于整理任务和资料库。", "folder"));
+  for (const group of data) {
+    const row = element("div", "group-item");
+    const fields = element("div", "group-item-main");
+    const nameInput = element("input");
+    nameInput.value = group.name;
+    nameInput.maxLength = 40;
+    nameInput.setAttribute("aria-label", "分组名称");
+    fields.append(nameInput, element("span", "video-meta", `任务 ${group.task_count} · 媒体 ${group.media_count}`));
+    const actions = element("div", "group-item-actions");
+    const save = button("保存名称", async () => {
+      save.disabled = true;
+      showError("group-manager-error");
+      try {
+        await api(`/groups/${group.id}`, "PATCH", {name: nameInput.value});
+        notify("已更新分组名称");
+        await loadGroups();
+        await renderGroupManager();
+        reload();
+      } catch (failure) {
+        showError("group-manager-error", failure.message);
+        save.disabled = false;
+      }
+    }, {style: "secondary"});
+    const remove = button("删除", async () => {
+      if (!window.confirm(`删除分组「${group.name}」？其中的任务和媒体不会被删除，将变为未分组。`)) return;
+      remove.disabled = true;
+      showError("group-manager-error");
+      try {
+        await api(`/groups/${group.id}`, "DELETE");
+        notify("已删除分组");
+        await loadGroups();
+        await renderGroupManager();
+        reload();
+      } catch (failure) {
+        showError("group-manager-error", failure.message);
+        remove.disabled = false;
+      }
+    }, {style: "danger"});
+    actions.append(save, remove);
+    row.append(fields, actions);
+    list.append(row);
+  }
+  wrapper.append(createForm, error, list);
+  content.replaceChildren(wrapper);
+}
+
+async function openGroupManager() {
+  const dialog = $("task-dialog");
+  $("dialog-title").textContent = "分组管理";
+  $("dialog-content").textContent = "正在加载…";
+  if (!dialog.open) dialog.showModal();
+  await renderGroupManager();
 }
 
 async function mediaAction(id, action, control) {
@@ -659,7 +894,8 @@ function libraryCard(item) {
   const info = element("div", "library-info");
   const labels = element("div", "library-labels");
   labels.append(element("span", "badge platform", platform(item.platform) || "其他"),
-    element("span", "badge", item.file_format.toUpperCase()));
+    element("span", "badge", item.file_format.toUpperCase()),
+    element("span", "badge group", groupLabel(item.group_id)));
   info.append(labels, title, element("p", "video-meta", [item.creator, date(item.created_at)].filter(Boolean).join(" · ")));
   let actions = null;
   if (editing) {
@@ -673,9 +909,9 @@ function libraryCard(item) {
     card.append(checkbox);
   } else {
     actions = element("div", "task-actions library-actions");
-    for (const [label, action, glyph] of [["目录", "open-folder", "folder"], ["重新下载", "redownload", "refresh"], ["删除", "delete", "trash"]]) {
+    for (const [label, action, glyph] of [["编辑", "edit", "settings"], ["目录", "open-folder", "folder"], ["重新下载", "redownload", "refresh"], ["删除", "delete", "trash"]]) {
       if (action === "redownload" && item.source_url.startsWith("local:")) continue;
-      const control = button(label, (event) => mediaAction(item.id, action, event.currentTarget), {glyph});
+      const control = button(label, (event) => action === "edit" ? showMediaEditor(item) : mediaAction(item.id, action, event.currentTarget), {glyph});
       control.dataset.control = `${item.id}-${action}`;
       actions.append(control);
     }
@@ -691,7 +927,7 @@ function renderRows(node, items, view) {
   node.setAttribute("aria-busy", "false");
   const state = selections[view];
   const selectionKey = state ? `${state.editing ? "edit" : "view"}:${state.busy ? "busy" : ""}:${[...state.selected].sort().join(",")}` : "";
-  const snapshot = `${JSON.stringify(items)}|${selectionKey}`;
+  const snapshot = `${JSON.stringify(items)}|${selectionKey}|${groupRevision}`;
   if (node.dataset.snapshot === snapshot) return;
   node.dataset.snapshot = snapshot;
   const focused = node.contains(document.activeElement) ? document.activeElement.dataset.control : null;
@@ -734,11 +970,17 @@ async function refresh() {
     const status = $("task-status").value;
     if (status === "active") query.set("scope", "active");
     else if (status) query.set("status", status);
+    const group = $("task-group").value;
+    if (group === "__ungrouped") query.set("ungrouped", "true");
+    else if (group) query.set("group_id", group);
   }
   if (view === "history") {
     for (const [field, id] of [["platform","history-platform"], ["media_type","library-type"], ["file_format","library-format"], ["sort","library-sort"], ["q","library-query"]]) {
       if ($(id).value) query.set(field, $(id).value);
     }
+    const group = $("history-group").value;
+    if (group === "__ungrouped") query.set("ungrouped", "true");
+    else if (group) query.set("group_id", group);
   }
   if (offsets[view]) query.set("offset", String(offsets[view]));
   try {
@@ -753,6 +995,7 @@ async function refresh() {
     }
     if (data.formats) syncFormats(data.formats);
     if (!node) return;
+    if (view === "home") recentItems = data.items;
     if (offsets[view] && offsets[view] >= data.total) {
       offsets[view] = Math.max(0, Math.ceil(data.total / limit) - 1) * limit;
       reload();
@@ -940,9 +1183,13 @@ function route() {
 for (const view of ["tasks", "history"]) {
   $(`${view}-edit`).addEventListener("click", () => toggleEditing(view));
   $(`${view}-select-all`).addEventListener("click", () => toggleSelectAll(view));
+  $(`${view}-move-selected`).addEventListener("click", () => bulkMoveGroup(view));
   $(`${view}-delete-selected`).addEventListener("click", () => bulkDelete(view));
 }
-for (const id of ["task-type", "task-status", "history-platform", "library-type", "library-format", "library-sort"]) {
+for (const id of ["home-manage-groups", "tasks-manage-groups", "history-manage-groups"]) {
+  $(id).addEventListener("click", openGroupManager);
+}
+for (const id of ["task-type", "task-status", "task-group", "history-platform", "library-type", "library-format", "library-sort", "history-group"]) {
   const view = id.startsWith("task-") ? "tasks" : "history";
   $(id).addEventListener("change", () => {
     clearSelection(view);
@@ -963,6 +1210,7 @@ $("library-query").addEventListener("input", () => {
 });
 window.addEventListener("hashchange", route);
 route();
+loadGroups().catch(() => {});
 if (page !== "settings") {
   api("/settings").then((settings) => setSettings(settings)).catch(() => {});
   loadSystem();

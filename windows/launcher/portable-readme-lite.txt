@@ -1,4 +1,4 @@
-Media Collector 1.3.7 便携版（不带 WebView2）· Windows x64
+Media Collector 1.3.8 便携版（不带 WebView2）· Windows x64
 
 1. 把 ZIP 压缩包完整解压到本机可写的文件夹，例如桌面。
 2. 本版需要系统已安装 Microsoft Edge WebView2 Runtime，启动时不会联网安装。若提示缺少 WebView2，请先安装：

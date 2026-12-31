@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.room.withTransaction
 import app.mediacollector.android.data.CollectorDatabase
 import app.mediacollector.android.data.DownloadTask
+import app.mediacollector.android.data.MediaGroup
 import app.mediacollector.android.data.MediaItem
 import app.mediacollector.android.data.Settings
 import app.mediacollector.android.data.Stage
@@ -47,17 +48,20 @@ class DownloadRepository(
         dao.interrupt(System.currentTimeMillis())
     }
 
-    suspend fun queue(info: MediaInfo, output: String, height: Int, collection: Boolean, settings: Settings, coverPath: String) {
+    suspend fun queue(info: MediaInfo, output: String, height: Int, collection: Boolean, settings: Settings, coverPath: String,
+                      groupId: String? = null) {
         val urls = if (collection) engine.playlist(info.requestUrl, settings.proxy) else listOf(info.url)
         dao.enqueue(urls.map { url ->
             val current = url == info.url
             DownloadTask(UUID.randomUUID().toString(), url, output, height, settings.mp3Quality, settings.tree,
                 title = if (current) info.title else "等待解析合集条目", author = if (current) info.author else "",
-                videoId = if (current) info.id else "", platform = info.platform, coverPath = if (current) coverPath else "")
+                videoId = if (current) info.id else "", platform = info.platform, coverPath = if (current) coverPath else "",
+                groupId = groupId)
         })
     }
 
-    suspend fun queueLocal(uri: Uri, name: String, output: String, settings: Settings) = withContext(Dispatchers.IO) {
+    suspend fun queueLocal(uri: Uri, name: String, output: String, settings: Settings,
+                           groupId: String? = null) = withContext(Dispatchers.IO) {
         require(output in setOf("mp4", "mp3", "flac"))
         val id = UUID.randomUUID().toString()
         val directory = storage.work(id)
@@ -65,7 +69,7 @@ class DownloadRepository(
         try {
             storage.copyVideo(uri, File(directory, LOCAL_SOURCE))
             dao.enqueue(listOf(DownloadTask(id, "local:$id", output, 0, settings.mp3Quality, settings.tree,
-                title = name.substringBeforeLast('.').ifBlank { "本地视频" }, platform = "本地视频")))
+                title = name.substringBeforeLast('.').ifBlank { "本地视频" }, platform = "本地视频", groupId = groupId)))
         } catch (failure: Exception) {
             withContext(NonCancellable) {
                 if (dao.task(id) == null) directory.deleteRecursively()
@@ -103,6 +107,64 @@ class DownloadRepository(
         if (item.coverPath.isNotBlank()) File(item.coverPath).delete()
         true
     }
+
+    private fun cleanGroupName(raw: String): String {
+        val name = raw.trim()
+        require(name.isNotEmpty()) { "分组名称不能为空。" }
+        require(name.length <= 40) { "分组名称不能超过 40 个字符。" }
+        return name
+    }
+
+    private suspend fun requireGroup(groupId: String?) {
+        if (groupId != null) check(dao.group(groupId) != null) { "分组不存在，可能已被删除。" }
+    }
+
+    suspend fun createGroup(name: String): String = withContext(Dispatchers.IO) {
+        val clean = cleanGroupName(name)
+        check(dao.duplicateGroup(clean, "") == null) { "分组名称已存在。" }
+        val id = UUID.randomUUID().toString()
+        dao.insertGroup(MediaGroup(id, clean))
+        id
+    }
+
+    suspend fun renameGroup(id: String, name: String) = withContext(Dispatchers.IO) {
+        val clean = cleanGroupName(name)
+        check(dao.group(id) != null) { "分组不存在，可能已被删除。" }
+        check(dao.duplicateGroup(clean, id) == null) { "分组名称已存在。" }
+        dao.renameGroup(id, clean)
+    }
+
+    suspend fun deleteGroup(id: String): Boolean = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            val deleted = dao.deleteGroup(id) > 0
+            dao.clearTaskGroup(id)
+            dao.clearMediaGroup(id)
+            deleted
+        }
+    }
+
+    suspend fun moveTasks(ids: Set<String>, groupId: String?): Int = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext 0
+        requireGroup(groupId)
+        db.withTransaction { ids.sumOf { dao.setTaskGroup(it, groupId) } }
+    }
+
+    suspend fun moveMedia(ids: Set<String>, groupId: String?): Int = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext 0
+        requireGroup(groupId)
+        db.withTransaction { ids.sumOf { dao.setMediaGroup(it, groupId) } }
+    }
+
+    suspend fun editMedia(item: MediaItem, title: String, author: String, groupId: String?): Boolean =
+        withContext(Dispatchers.IO) {
+            val cleanTitle = title.trim()
+            val cleanAuthor = author.trim()
+            require(cleanTitle.isNotEmpty()) { "媒体标题不能为空。" }
+            require(cleanTitle.length <= 200) { "媒体标题不能超过 200 个字符。" }
+            require(cleanAuthor.length <= 200) { "创作者不能超过 200 个字符。" }
+            requireGroup(groupId)
+            dao.editMedia(item.id, cleanTitle, cleanAuthor, groupId) > 0
+        }
 
     suspend fun execute(task: DownloadTask) = withContext(Dispatchers.IO) {
         val key = runningKey(task.id, task.attempt)
@@ -210,6 +272,7 @@ class DownloadRepository(
             var uri: Uri? = null
             var written = false
             try {
+                val groupId = dao.task(task.id)?.groupId ?: task.groupId
                 val saved = storage.save(output, media, task.tree, onCreated = {
                     uri = it
                     if (dao.pending(task.id, task.attempt, it.toString()) == 0) throw CancellationException()
@@ -219,7 +282,7 @@ class DownloadRepository(
                 db.withTransaction {
                     if (dao.finish(task.id, task.attempt, saved.uri, saved.bytes, now) == 0) throw CancellationException()
                     dao.insertMedia(MediaItem(task.id, task.url, saved.uri, saved.name, saved.location, media.title, media.author,
-                        media.platform, task.output, cover?.path.orEmpty(), saved.bytes, media.duration, streams.toString(), now))
+                        media.platform, task.output, cover?.path.orEmpty(), saved.bytes, media.duration, streams.toString(), now, groupId))
                 }
                 written = true
             } finally {

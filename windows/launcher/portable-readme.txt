@@ -1,4 +1,4 @@
-Media Collector 1.3.7 完整版 · Windows x64
+Media Collector 1.3.8 完整版 · Windows x64
 
 1. 把 ZIP 压缩包完整解压到本机可写的文件夹，例如桌面。
 2. 进入解压得到的 Media Collector 文件夹，双击粉色小电视图标的 Media Collector.exe。

@@ -75,11 +75,11 @@ class DownloadManager:
                 self.running[task_id] = run
                 self.pool.submit(self.work, task_id, run)
 
-    def create(self, url: str, video: dict, quality: str, playlist: bool) -> dict:
+    def create(self, url: str, video: dict, quality: str, playlist: bool, group_id: str | None = None) -> dict:
         with self.lock:
             if self.closed:
                 raise MediaError("应用正在关闭，请重新启动后再试。", 503)
-            task = self.db.create(url, video, quality, playlist)
+            task = self.db.create(url, video, quality, playlist, group_id)
             self.queue.append(task["id"])
             self.dispatch()
             return task
@@ -95,7 +95,7 @@ class DownloadManager:
             task = self.require(task_id)
             if (task["status"] not in RETRYABLE and not (again and task["status"] == "completed")) or task_id in self.running:
                 raise MediaError("只能重试失败、已取消或已中断的任务。", 409)
-            return self.create(task["url"], task, task["quality"], bool(task["playlist_url"]))
+            return self.create(task["url"], task, task["quality"], bool(task["playlist_url"]), task.get("group_id"))
 
     def cancel(self, task_id: str) -> dict:
         with self.lock:

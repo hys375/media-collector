@@ -11,22 +11,35 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.mediacollector.android.data.DownloadTask
+import app.mediacollector.android.data.MediaGroup
 import app.mediacollector.android.data.Stage
 import app.mediacollector.android.ui.*
 
 @Composable
-internal fun TasksPage(tasks: List<DownloadTask>, model: CollectorViewModel, largeLayout: Boolean) {
+internal fun TasksPage(tasks: List<DownloadTask>, groups: List<MediaGroup>, model: CollectorViewModel, largeLayout: Boolean) {
     var onlyActive by rememberSaveable { mutableStateOf(false) }
+    var groupFilter by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var deleting by remember { mutableStateOf<List<DownloadTask>>(emptyList()) }
+    var managingGroups by remember { mutableStateOf(false) }
     val active = tasks.count { it.state.active }
-    val visible = if (onlyActive) tasks.filter { it.state.active } else tasks
+    val grouped = tasks.filter { task ->
+        when (groupFilter) {
+            "" -> true
+            UNGROUPED -> task.groupId == null
+            else -> task.groupId == groupFilter
+        }
+    }
+    val visible = if (onlyActive) grouped.filter { it.state.active } else grouped
     val selectableIds = visible.filter { !it.state.active }.map { it.id }.toSet()
     val allSelected = selectableIds.isNotEmpty() && selected.containsAll(selectableIds)
 
     LaunchedEffect(visible, editing) {
         if (editing) selected = selected.intersect(selectableIds)
+    }
+    LaunchedEffect(groups) {
+        if (groupFilter.isNotEmpty() && groupFilter != UNGROUPED && groups.none { it.id == groupFilter }) groupFilter = ""
     }
     fun toggle(id: String, checked: Boolean) {
         selected = if (checked) selected + id else selected - id
@@ -38,10 +51,13 @@ internal fun TasksPage(tasks: List<DownloadTask>, model: CollectorViewModel, lar
                 Box(Modifier.weight(1f)) {
                     Heading("下载任务", if (active > 0) "$active 个任务等待或进行中" else "查看处理进度和任务记录。")
                 }
-                TextButton(
-                    onClick = { editing = !editing; selected = emptySet() },
-                    enabled = editing || tasks.isNotEmpty(),
-                ) { Text(if (editing) "完成" else "编辑") }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton({ managingGroups = true }) { Text("管理分组") }
+                    TextButton(
+                        onClick = { editing = !editing; selected = emptySet() },
+                        enabled = editing || tasks.isNotEmpty(),
+                    ) { Text(if (editing) "完成" else "编辑") }
+                }
             }
         }
         fullWidthItem {
@@ -50,6 +66,10 @@ internal fun TasksPage(tasks: List<DownloadTask>, model: CollectorViewModel, lar
                 FilterChip(onlyActive, { onlyActive = true }, { Text("待处理") })
             }
         }
+        fullWidthItem {
+            Choice("按分组筛选", groupFilter, listOf("" to "全部分组") + groupOptions(groups),
+                { groupFilter = it }, Modifier.fillMaxWidth())
+        }
         if (editing) fullWidthItem {
             SelectionBar(
                 selectedCount = selected.size,
@@ -57,8 +77,16 @@ internal fun TasksPage(tasks: List<DownloadTask>, model: CollectorViewModel, lar
                 canSelectAll = selectableIds.isNotEmpty(),
                 onToggleAll = { selected = if (allSelected) emptySet() else selectableIds },
                 onDelete = { deleting = visible.filter { it.id in selected } },
-                hint = if (visible.any { it.state.active }) "进行中的任务结束后才可删除记录。" else "",
+                hint = if (visible.any { it.state.active }) "进行中的任务结束后才可删除记录，其余任务支持批量移动分组。" else "可批量移动分组或删除任务记录。",
             )
+        }
+        if (editing) fullWidthItem {
+            GroupMovePanel(groups, selected.size) { target ->
+                val ids = selected
+                editing = false
+                selected = emptySet()
+                model.moveTasks(ids, target)
+            }
         }
         if (visible.isEmpty()) fullWidthItem { Empty("暂无任务", "在首页解析链接后，下载任务会显示在这里。") }
         items(visible, key = { it.id }) { task ->
@@ -76,6 +104,9 @@ internal fun TasksPage(tasks: List<DownloadTask>, model: CollectorViewModel, lar
                         Text(task.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(listOf(task.platform, if (task.audio) "音频" else "视频", task.output.uppercase()).filter(String::isNotBlank).joinToString(" · "),
                             color = Secondary, style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SmallLabel(groupName(groups, task.groupId))
+                        }
                     }
                     StateLabel(task.state)
                 }
@@ -118,4 +149,5 @@ internal fun TasksPage(tasks: List<DownloadTask>, model: CollectorViewModel, lar
             },
             dismissButton = { TextButton({ deleting = emptyList() }) { Text("取消") } })
     }
+    if (managingGroups) GroupManagerDialog(groups, model) { managingGroups = false }
 }

@@ -69,6 +69,7 @@ private fun CollectorNavigation(model: CollectorViewModel, requestDownload: () -
     val pager = rememberPagerState { tabs.size }
     val dragMotion = rememberHorizontalDragMotion()
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+    val groups by model.groups.collectAsStateWithLifecycle()
     val visiblePage = remember(pager, dragMotion, direction) { derivedStateOf {
         val offset = dragMotion.offset
         if (offset == 0f) pager.currentPage else {
@@ -120,15 +121,15 @@ private fun CollectorNavigation(model: CollectorViewModel, requestDownload: () -
                 when (tabs[page].first) {
                     "home" -> {
                         val state by model.home.collectAsStateWithLifecycle()
-                        HomePage(state, model, requestDownload, selectVideo, largeLayout)
+                        HomePage(state, groups, model, requestDownload, selectVideo, largeLayout)
                     }
                     "tasks" -> {
                         val tasks by model.tasks.collectAsStateWithLifecycle()
-                        TasksPage(tasks, model, largeLayout)
+                        TasksPage(tasks, groups, model, largeLayout)
                     }
                     "library" -> {
                         val items by model.media.collectAsStateWithLifecycle()
-                        LibraryPage(items, model, largeLayout)
+                        LibraryPage(items, groups, model, largeLayout)
                     }
                     "settings" -> {
                         val settings by model.settings.collectAsStateWithLifecycle()

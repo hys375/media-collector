@@ -137,6 +137,84 @@ class DatabaseTests(unittest.TestCase):
             db.delete(task["id"])
             self.assertIsNone(db.get(task["id"]))
 
+    def test_groups_and_task_deletion_preserve_library(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Database(Path(folder) / "test.db")
+            db.initialize()
+            info = normalize_inspection(VIDEO, URL)
+            group = db.create_group(" 学习 资料 ")
+            self.assertEqual(group["name"], "学习 资料")
+            with self.assertRaisesRegex(ValueError, "同名"):
+                db.create_group("学习 资料")
+            task = db.create(URL, info, "720", False, group["id"])
+            self.assertEqual(task["group_id"], group["id"])
+            self.assertEqual(db.list("all", None, None, 10, 0, None, group["id"])["total"], 1)
+            self.assertEqual(db.list("all", None, None, 10, 0, None, None, True)["total"], 0)
+            db.add_file(task["id"], "sample.mp4", info, 720)
+            media = db.media_item(next(item["id"] for item in db.library({}, "", False, 10, 0)["items"]))
+            self.assertEqual(media["group_id"], group["id"])
+            db.set_task_group(task["id"], None)
+            self.assertIsNone(db.get(task["id"])["group_id"])
+            db.set_task_group(task["id"], group["id"])
+            renamed = db.rename_group(group["id"], "收藏")
+            self.assertEqual(renamed["name"], "收藏")
+            db.delete(task["id"])
+            self.assertIsNone(db.get(task["id"]))
+            kept = db.media_item(media["id"])
+            self.assertIsNotNone(kept)
+            self.assertIsNone(kept["task_id"])
+            self.assertEqual(kept["group_id"], group["id"])
+            edited = db.update_media(media["id"], {"title": "新标题", "creator": "新作者"})
+            self.assertEqual((edited["title"], edited["creator"]), ("新标题", "新作者"))
+            self.assertTrue(db.delete_group(group["id"]))
+            self.assertIsNone(db.media_item(media["id"])["group_id"])
+            self.assertEqual(db.groups(), [])
+
+    def test_v2_migration_preserves_media_and_removes_cascade(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Database(Path(folder) / "test.db")
+            db.initialize()
+            info = normalize_inspection(VIDEO, URL)
+            task = db.create(URL, info, "720", False)
+            db.add_file(task["id"], "sample.mp4", info, 720)
+            listing = db.library({}, "", False, 10, 0)
+            media_id = listing["items"][0]["id"]
+            with db.connect() as connection:
+                connection.execute("PRAGMA foreign_keys = OFF")
+                connection.executescript('''
+                    DROP INDEX IF EXISTS task_group;
+                    DROP INDEX IF EXISTS media_group;
+                    ALTER TABLE download_tasks DROP COLUMN group_id;
+                    CREATE TABLE media_items_v2 (
+                        id TEXT PRIMARY KEY, task_id TEXT REFERENCES download_tasks(id) ON DELETE CASCADE,
+                        media_type TEXT NOT NULL, platform TEXT, source_url TEXT NOT NULL, source_id TEXT,
+                        title TEXT, creator TEXT, album TEXT, duration REAL, thumbnail TEXT, thumbnail_path TEXT,
+                        file_path TEXT NOT NULL, file_format TEXT NOT NULL, file_size INTEGER, source_codec TEXT,
+                        source_bitrate REAL, created_at TEXT NOT NULL, UNIQUE(task_id, file_path));
+                    INSERT INTO media_items_v2 SELECT
+                        id, task_id, media_type, platform, source_url, source_id, title, creator, album, duration,
+                        thumbnail, thumbnail_path, file_path, file_format, file_size, source_codec,
+                        source_bitrate, created_at FROM media_items;
+                    DROP TABLE media_items;
+                    ALTER TABLE media_items_v2 RENAME TO media_items;
+                    CREATE INDEX IF NOT EXISTS media_created ON media_items(created_at);
+                    DROP TABLE media_groups;
+                    PRAGMA user_version = 2;
+                ''')
+            db.initialize()
+            with db.connect() as connection:
+                self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 3)
+                foreign_keys = {row["from"]: row["on_delete"]
+                                for row in connection.execute("PRAGMA foreign_key_list(media_items)")}
+                self.assertEqual(foreign_keys["task_id"], "SET NULL")
+                self.assertIn("group_id", {row["name"] for row in connection.execute("PRAGMA table_info(media_items)")})
+                self.assertIn("group_id", {row["name"] for row in connection.execute("PRAGMA table_info(download_tasks)")})
+            self.assertIsNotNone(db.media_item(media_id))
+            db.delete(task["id"])
+            kept = db.media_item(media_id)
+            self.assertIsNotNone(kept)
+            self.assertIsNone(kept["task_id"])
+
 
 class ApiTests(unittest.TestCase):
     def setUp(self):
@@ -237,7 +315,9 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(result["deleted"], 2)
         self.assertEqual(result["deleted_ids"], [first, second])
         self.assertEqual([item["id"] for item in result["failed"]], [missing, active])
-        self.assertEqual(self.client.get("/api/library?limit=10").json()["total"], 0)
+        remaining = self.client.get("/api/library?limit=10").json()
+        self.assertEqual(remaining["total"], 1)
+        self.assertIsNone(remaining["items"][0]["task_id"])
         for task_id in (first, second):
             self.assertEqual(self.client.get(f"/api/downloads/{task_id}").status_code, 404)
         self.assertTrue(all(path.exists() for path in files))
@@ -245,6 +325,42 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/library/batch-delete", json={"ids": []}).status_code, 422)
         self.assertEqual(self.client.post(f"/api/downloads/{active}/cancel").status_code, 202)
         self.wait_for(active, lambda task: task["status"] == "cancelled")
+
+    def test_group_crud_assignment_edit_and_move(self):
+        group = self.client.post("/api/groups", json={"name": "课程"}).json()
+        other = self.client.post("/api/groups", json={"name": "收藏"}).json()
+        self.assertEqual(self.client.post("/api/groups", json={"name": "课程"}).status_code, 409)
+        self.assertEqual(self.client.post("/api/groups", json={"name": " "}).status_code, 422)
+        self.assertEqual(self.client.patch(f"/api/groups/{group['id']}", json={"name": "学习"}).json()["name"], "学习")
+        self.assertEqual(self.client.patch(f"/api/groups/{other['id']}", json={"name": "学习"}).status_code, 409)
+        self.inspection.return_value = normalize_inspection(VIDEO, URL)
+        token = self.client.post("/api/videos/inspect", json={"url": URL}).json()["inspection_id"]
+        task = self.client.post("/api/downloads", json={"inspection_id": token, "quality": "720",
+                                                       "group_id": group["id"]}).json()
+        self.assertEqual(task["group_id"], group["id"])
+        missing_group = "00000000000040008000000000000000"
+        self.assertEqual(self.client.post("/api/downloads", json={"inspection_id": token, "quality": "720",
+                                                                 "group_id": missing_group}).status_code, 404)
+        self.wait_for(task["id"], lambda item: item["status"] == "completed")
+        page = self.client.get(f"/api/library?group_id={group['id']}").json()
+        self.assertEqual(page["total"], 1)
+        media_id = page["items"][0]["id"]
+        self.assertEqual(page["items"][0]["group_id"], group["id"])
+        self.assertEqual(self.client.get("/api/library?ungrouped=true").json()["total"], 0)
+        edited = self.client.patch(f"/api/library/{media_id}", json={"title": "改名", "creator": "作者2",
+                                                                    "group_id": other["id"]}).json()
+        self.assertEqual((edited["title"], edited["creator"], edited["group_id"]),
+                         ("改名", "作者2", other["id"]))
+        moved = self.client.post("/api/library/move-group", json={"ids": [media_id], "group_id": group["id"]})
+        self.assertEqual(moved.json()["updated"], 1)
+        moved = self.client.post("/api/downloads/move-group", json={"ids": [task["id"]], "group_id": other["id"]})
+        self.assertEqual(moved.json()["updated"], 1)
+        self.assertEqual(self.client.get(f"/api/downloads/{task['id']}").json()["group_id"], other["id"])
+        self.assertEqual(self.client.patch(f"/api/library/{media_id}", json={"title": "  "}).status_code, 422)
+        self.assertTrue(self.client.delete(f"/api/groups/{group['id']}").json()["deleted"])
+        self.assertIsNone(self.client.get(f"/api/library/{media_id}").json()["group_id"])
+        self.assertEqual(self.client.get("/api/library?ungrouped=true").json()["total"], 1)
+        self.assertEqual(self.client.delete(f"/api/groups/{group['id']}").status_code, 404)
 
     def test_validation(self):
         self.assertEqual(self.client.post("/api/videos/inspect", json={"url": ""}).status_code, 422)

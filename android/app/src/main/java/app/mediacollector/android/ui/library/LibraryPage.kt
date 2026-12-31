@@ -19,33 +19,45 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.mediacollector.android.data.MediaItem
+import app.mediacollector.android.data.MediaGroup
 import app.mediacollector.android.storage.MediaStorage
 import app.mediacollector.android.ui.*
 import org.json.JSONArray
 
 @Composable
-internal fun LibraryPage(items: List<MediaItem>, model: CollectorViewModel, largeLayout: Boolean) {
+internal fun LibraryPage(items: List<MediaItem>, groups: List<MediaGroup>, model: CollectorViewModel, largeLayout: Boolean) {
     val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
     var type by rememberSaveable { mutableStateOf("") }
     var platform by rememberSaveable { mutableStateOf("") }
     var format by rememberSaveable { mutableStateOf("") }
+    var groupFilter by rememberSaveable { mutableStateOf("") }
     var newest by rememberSaveable { mutableStateOf(true) }
     var detail by remember { mutableStateOf<MediaItem?>(null) }
     var editing by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var deleting by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var editingItem by remember { mutableStateOf<MediaItem?>(null) }
+    var managingGroups by remember { mutableStateOf(false) }
     val types = listOf("" to "全部", "video" to "视频", "audio" to "音频")
     val shown = items.filter { item ->
         (query.isBlank() || item.title.contains(query.trim(), true)) &&
             (type.isEmpty() || (type == "audio") == item.audio) &&
-            (platform == "" || item.platform == platform) && (format == "" || item.format == format)
+            (platform == "" || item.platform == platform) && (format == "" || item.format == format) &&
+            when (groupFilter) {
+                "" -> true
+                UNGROUPED -> item.groupId == null
+                else -> item.groupId == groupFilter
+            }
     }.let { if (newest) it else it.asReversed() }
     val selectableIds = shown.map { it.id }.toSet()
     val allSelected = selectableIds.isNotEmpty() && selected.containsAll(selectableIds)
 
     LaunchedEffect(shown, editing) {
         if (editing) selected = selected.intersect(selectableIds)
+    }
+    LaunchedEffect(groups) {
+        if (groupFilter.isNotEmpty() && groupFilter != UNGROUPED && groups.none { it.id == groupFilter }) groupFilter = ""
     }
     fun toggle(id: String) {
         selected = if (id in selected) selected - id else selected + id
@@ -61,10 +73,13 @@ internal fun LibraryPage(items: List<MediaItem>, model: CollectorViewModel, larg
                 Box(Modifier.weight(1f)) {
                     Heading("媒体资料库", "查看、播放或分享已经保存到设备的文件。")
                 }
-                TextButton(
-                    onClick = { editing = !editing; selected = emptySet() },
-                    enabled = editing || items.isNotEmpty(),
-                ) { Text(if (editing) "完成" else "编辑") }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton({ managingGroups = true }) { Text("管理分组") }
+                    TextButton(
+                        onClick = { editing = !editing; selected = emptySet() },
+                        enabled = editing || items.isNotEmpty(),
+                    ) { Text(if (editing) "完成" else "编辑") }
+                }
             }
         }
         fullWidthItem {
@@ -80,6 +95,8 @@ internal fun LibraryPage(items: List<MediaItem>, model: CollectorViewModel, larg
                         { format = it }, Modifier.weight(1f))
                     Choice("排序", newest, listOf(true to "最新", false to "最早"), { newest = it }, Modifier.weight(1f))
                 }
+                Choice("分组", groupFilter, listOf("" to "全部分组") + groupOptions(groups),
+                    { groupFilter = it }, Modifier.fillMaxWidth())
             }
         }
         if (editing) fullWidthItem {
@@ -89,8 +106,16 @@ internal fun LibraryPage(items: List<MediaItem>, model: CollectorViewModel, larg
                 canSelectAll = selectableIds.isNotEmpty(),
                 onToggleAll = { selected = if (allSelected) emptySet() else selectableIds },
                 onDelete = { deleting = shown.filter { it.id in selected } },
-                hint = "将同时删除手机中的文件和对应资料库记录。",
+                hint = "可批量移动分组；删除会同时移除手机中的文件和对应资料库记录。",
             )
+        }
+        if (editing) fullWidthItem {
+            GroupMovePanel(groups, selected.size) { target ->
+                val ids = selected
+                editing = false
+                selected = emptySet()
+                model.moveMedia(ids, target)
+            }
         }
         if (shown.isEmpty()) fullWidthItem {
             if (items.isEmpty()) Empty("暂无媒体", "下载完成后，文件会自动出现在资料库。")
@@ -111,6 +136,9 @@ internal fun LibraryPage(items: List<MediaItem>, model: CollectorViewModel, larg
                         Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(listOf(item.author, item.platform, item.format.uppercase()).filter(String::isNotBlank).joinToString(" · "),
                             color = Secondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row {
+                            SmallLabel(groupName(groups, item.groupId))
+                        }
                     }
                 }
                 if (!editing) {
@@ -118,6 +146,7 @@ internal fun LibraryPage(items: List<MediaItem>, model: CollectorViewModel, larg
                         TextButton({ useFile(item, false) }) { Text("打开") }
                         TextButton({ useFile(item, true) }) { Text("分享") }
                         TextButton({ detail = item }) { Text("详情") }
+                        TextButton({ editingItem = item }) { Text("编辑") }
                         TextButton({ deleting = listOf(item) }) { Text("删除") }
                     }
                 }
@@ -134,6 +163,7 @@ internal fun LibraryPage(items: List<MediaItem>, model: CollectorViewModel, larg
                     Text(labels.filter(String::isNotBlank).joinToString(" · "), color = Secondary)
                     Text("保存位置\n${item.directory}")
                     Text("保存时间\n${dateText(item.created)}")
+                    Text("分组\n${groupName(groups, item.groupId)}")
                     val streams = streamText(item.streams)
                     if (streams.isNotBlank()) Text(streams)
                     Text("来源\n${item.source}", color = Secondary)
@@ -162,6 +192,10 @@ internal fun LibraryPage(items: List<MediaItem>, model: CollectorViewModel, larg
             dismissButton = { TextButton({ deleting = emptyList() }) { Text("取消") } },
         )
     }
+    editingItem?.let { item ->
+        MediaEditDialog(item, groups, model) { editingItem = null }
+    }
+    if (managingGroups) GroupManagerDialog(groups, model) { managingGroups = false }
 }
 
 private fun openFile(context: Context, item: MediaItem, share: Boolean): Boolean = runCatching {

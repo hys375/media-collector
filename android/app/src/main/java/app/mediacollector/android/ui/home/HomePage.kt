@@ -9,6 +9,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -19,16 +23,26 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.mediacollector.android.R
+import app.mediacollector.android.data.MediaGroup
 import app.mediacollector.android.ui.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun HomePage(state: HomeState, model: CollectorViewModel, download: () -> Unit, selectVideo: () -> Unit, largeLayout: Boolean) {
+internal fun HomePage(state: HomeState, groups: List<MediaGroup>, model: CollectorViewModel, download: () -> Unit,
+                      selectVideo: () -> Unit, largeLayout: Boolean) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val inspect = { focus.clearFocus(); model.inspect() }
+    var managingGroups by remember { mutableStateOf(false) }
     PageGrid(largeLayout, twoColumns = state.info != null) {
-        fullWidthItem { Heading("提取媒体", "粘贴或分享视频链接，将视频和音轨保存到设备。") }
+        fullWidthItem {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                Box(Modifier.weight(1f)) {
+                    Heading("提取媒体", "粘贴或分享视频链接，将视频和音轨保存到设备。")
+                }
+                TextButton({ managingGroups = true }) { Text("管理分组") }
+            }
+        }
         item {
             Panel {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -39,6 +53,8 @@ internal fun HomePage(state: HomeState, model: CollectorViewModel, download: () 
                         shape = SegmentedButtonDefaults.itemShape(1, 2),
                         icon = { Icon(painterResource(R.drawable.ic_music), null, Modifier.size(18.dp)) }) { Text("音频提取") }
                 }
+                Choice("保存到分组", state.groupId ?: UNGROUPED, groupOptions(groups),
+                    { model.chooseGroup(if (it == UNGROUPED) null else it) }, Modifier.fillMaxWidth())
                 val local = state.localVideo
                 if (local != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -113,4 +129,5 @@ internal fun HomePage(state: HomeState, model: CollectorViewModel, download: () 
             item { Text("支持 Bilibili 及部分 yt-dlp 兼容站点。请仅保存有权下载的内容。", color = Secondary, style = MaterialTheme.typography.bodySmall) }
         }
     }
+    if (managingGroups) GroupManagerDialog(groups, model) { managingGroups = false }
 }

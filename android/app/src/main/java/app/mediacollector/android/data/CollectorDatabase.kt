@@ -43,7 +43,8 @@ data class DownloadTask(
     val created: Long = System.currentTimeMillis(),
     val finished: Long? = null,
     val error: String = "",
-    val attempt: Int = 1
+    val attempt: Int = 1,
+    val groupId: String? = null
 ) {
     val state get() = Stage.valueOf(stage)
     val audio get() = output != "mp4"
@@ -64,10 +65,18 @@ data class MediaItem(
     val bytes: Long,
     val duration: Long,
     val streams: String,
-    val created: Long
+    val created: Long,
+    val groupId: String? = null
 ) {
     val audio get() = format != "mp4"
 }
+
+@Entity(tableName = "media_groups")
+data class MediaGroup(
+    @PrimaryKey val id: String,
+    val name: String,
+    val created: Long = System.currentTimeMillis()
+)
 
 @Entity(tableName = "app_settings")
 data class Settings(
@@ -117,13 +126,27 @@ interface CollectorDao {
     @Query("SELECT * FROM media_items ORDER BY created DESC") fun media(): Flow<List<MediaItem>>
     @Insert suspend fun insertMedia(item: MediaItem)
     @Query("DELETE FROM media_items WHERE id=:id") suspend fun deleteMedia(id: String)
+    @Query("UPDATE media_items SET title=:title, author=:author, groupId=:groupId WHERE id=:id")
+    suspend fun editMedia(id: String, title: String, author: String, groupId: String?): Int
+    @Query("UPDATE media_items SET groupId=:groupId WHERE id=:id") suspend fun setMediaGroup(id: String, groupId: String?): Int
+    @Query("UPDATE media_items SET groupId=NULL WHERE groupId=:groupId") suspend fun clearMediaGroup(groupId: String)
+
+    @Query("SELECT * FROM media_groups ORDER BY created, name") fun groups(): Flow<List<MediaGroup>>
+    @Query("SELECT * FROM media_groups WHERE id=:id") suspend fun group(id: String): MediaGroup?
+    @Query("SELECT * FROM media_groups WHERE lower(name)=lower(:name) AND id!=:excludeId LIMIT 1")
+    suspend fun duplicateGroup(name: String, excludeId: String): MediaGroup?
+    @Insert suspend fun insertGroup(group: MediaGroup)
+    @Query("UPDATE media_groups SET name=:name WHERE id=:id") suspend fun renameGroup(id: String, name: String): Int
+    @Query("DELETE FROM media_groups WHERE id=:id") suspend fun deleteGroup(id: String): Int
+    @Query("UPDATE download_tasks SET groupId=:groupId WHERE id=:id") suspend fun setTaskGroup(id: String, groupId: String?): Int
+    @Query("UPDATE download_tasks SET groupId=NULL WHERE groupId=:groupId") suspend fun clearTaskGroup(groupId: String)
 
     @Query("SELECT * FROM app_settings WHERE id=1") fun settings(): Flow<Settings?>
     @Query("SELECT * FROM app_settings WHERE id=1") suspend fun preferences(): Settings?
     @Upsert suspend fun save(settings: Settings)
 }
 
-@Database(entities = [DownloadTask::class, MediaItem::class, Settings::class], version = 2, exportSchema = true)
+@Database(entities = [DownloadTask::class, MediaItem::class, MediaGroup::class, Settings::class], version = 3, exportSchema = true)
 abstract class CollectorDatabase : RoomDatabase() {
     abstract fun dao(): CollectorDao
 
@@ -131,6 +154,13 @@ abstract class CollectorDatabase : RoomDatabase() {
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE download_tasks ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `media_groups` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `created` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN groupId TEXT")
+                db.execSQL("ALTER TABLE media_items ADD COLUMN groupId TEXT")
             }
         }
     }

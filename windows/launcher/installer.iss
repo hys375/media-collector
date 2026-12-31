@@ -1,5 +1,5 @@
 ; Build the full edition package and ZIP first, then build this installer:
-;   .\launcher\portable.ps1 -BuildDirectory .\dist\build-1.3.7-full
+;   .\launcher\portable.ps1 -BuildDirectory .\dist\build-1.3.8-full
 ;   .\launcher\setup.ps1 -Iscc <path to Inno Setup 6 ISCC.exe>
 ;
 ; The installer does not include runtime\webview2. It uses the system
@@ -7,10 +7,10 @@
 ; bootstrapper when no runtime is detected.
 
 #define AppName "Media Collector"
-#define AppVersion "1.3.7"
+#define AppVersion "1.3.8"
 #define AppExe "Media Collector.exe"
 #ifndef AppSource
-#define AppSource "..\dist\build-1.3.7-full\Media Collector"
+#define AppSource "..\dist\build-1.3.8-full\Media Collector"
 #endif
 #define WebView2Bootstrapper ".packages\MicrosoftEdgeWebView2Setup.exe"
 

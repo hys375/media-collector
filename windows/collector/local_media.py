@@ -53,7 +53,8 @@ def publish(source: Path, folder: Path, name: str) -> Path:
             suffix += 1
 
 
-def save(source: Path, name: str, output_format: str, destination: Path, db: Database, quality: str) -> dict:
+def save(source: Path, name: str, output_format: str, destination: Path, db: Database, quality: str,
+         group_id: str | None = None) -> dict:
     title = title_for(name)
     media = probe(source)
     try:
@@ -79,7 +80,7 @@ def save(source: Path, name: str, output_format: str, destination: Path, db: Dat
             raise MediaError("无法转换所选视频的音轨。")
     saved = publish(output, destination, title + "." + output_format)
     try:
-        task_id = db.record_local(info, saved, media_type)
+        task_id = db.record_local(info, saved, media_type, group_id)
     except Exception:
         saved.unlink(missing_ok=True)
         raise
