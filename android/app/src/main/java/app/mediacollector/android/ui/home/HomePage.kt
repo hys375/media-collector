@@ -40,7 +40,7 @@ internal fun HomePage(state: HomeState, groups: List<MediaGroup>, model: Collect
         fullWidthItem {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                 Box(Modifier.weight(1f)) {
-                    Heading("提取媒体", "粘贴分享文案、视频链接或 BV/AV 号，将视频和音轨保存到设备。")
+                    Heading("提取媒体")
                 }
                 TextButton({ managingGroups = true }) { Text("管理分组") }
             }
@@ -142,7 +142,7 @@ internal fun HomePage(state: HomeState, groups: List<MediaGroup>, model: Collect
             }
         }
         if (state.info == null && state.localVideo == null && !state.parsing) {
-            item { Text("支持分享文案、BV/AV 号、Bilibili 及部分 yt-dlp 兼容站点。请仅保存有权下载的内容。", color = Secondary, style = MaterialTheme.typography.bodySmall) }
+            item { Text("支持Bilibili及部分兼容站点。请保存有权下载的内容。", color = Secondary, style = MaterialTheme.typography.bodySmall) }
         }
     }
     if (pickingGroup) {

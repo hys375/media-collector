@@ -84,6 +84,43 @@ internal fun GroupPickerDialog(
 }
 
 @Composable
+internal fun GroupFilterDialog(
+    groups: List<MediaGroup>,
+    selected: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val options = listOf("" to "全部分组") + groupOptions(groups)
+    var choice by remember(selected, groups) {
+        mutableStateOf(options.firstOrNull { it.first == selected }?.first ?: "")
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择分组") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                options.forEach { (id, name) ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { choice = id }
+                            .padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = choice == id, onClick = { choice = id })
+                        Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ onConfirm(choice) }) { Text("确定") }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("取消") } },
+    )
+}
+
+@Composable
 internal fun GroupMovePanel(groups: List<MediaGroup>, selectedCount: Int, onMove: (String?) -> Unit) {
     var target by remember(groups) { mutableStateOf(UNGROUPED) }
     Panel {

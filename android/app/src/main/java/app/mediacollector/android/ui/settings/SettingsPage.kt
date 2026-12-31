@@ -28,7 +28,7 @@ internal fun SettingsPage(saved: Settings, environment: Environment, model: Coll
     val unchanged = height == saved.height && format == saved.audioFormat && quality == saved.mp3Quality &&
         concurrency == saved.concurrency && proxy == saved.proxy
     PageGrid(largeLayout) {
-        fullWidthItem { Heading("设置", "管理显示布局、下载偏好和网络连接。") }
+        fullWidthItem { Heading("设置") }
         fullWidthItem {
             Panel {
                 Text("设备与布局", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

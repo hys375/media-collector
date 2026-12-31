@@ -28,9 +28,8 @@ import org.json.JSONArray
 internal fun LibraryPage(items: List<MediaItem>, groups: List<MediaGroup>, model: CollectorViewModel, largeLayout: Boolean) {
     val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
-    var type by rememberSaveable { mutableStateOf("") }
     var platform by rememberSaveable { mutableStateOf("") }
-    var format by rememberSaveable { mutableStateOf("") }
+    var mediaKind by rememberSaveable { mutableStateOf("") }
     var groupFilter by rememberSaveable { mutableStateOf("") }
     var newest by rememberSaveable { mutableStateOf(true) }
     var detail by remember { mutableStateOf<MediaItem?>(null) }
@@ -39,11 +38,10 @@ internal fun LibraryPage(items: List<MediaItem>, groups: List<MediaGroup>, model
     var deleting by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var editingItem by remember { mutableStateOf<MediaItem?>(null) }
     var managingGroups by remember { mutableStateOf(false) }
-    val types = listOf("" to "全部", "video" to "视频", "audio" to "音频")
     val shown = items.filter { item ->
         (query.isBlank() || item.title.contains(query.trim(), true)) &&
-            (type.isEmpty() || (type == "audio") == item.audio) &&
-            (platform == "" || item.platform == platform) && (format == "" || item.format == format) &&
+            (mediaKind.isEmpty() || (mediaKind == "audio") == item.audio) &&
+            (platform == "" || item.platform == platform) &&
             when (groupFilter) {
                 "" -> true
                 UNGROUPED -> item.groupId == null
@@ -71,7 +69,7 @@ internal fun LibraryPage(items: List<MediaItem>, groups: List<MediaGroup>, model
         fullWidthItem {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                 Box(Modifier.weight(1f)) {
-                    Heading("媒体资料库", "查看、播放或分享已经保存到设备的文件。")
+                    Heading("媒体资料库")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton({ managingGroups = true }) { Text("管理分组") }
@@ -85,14 +83,11 @@ internal fun LibraryPage(items: List<MediaItem>, groups: List<MediaGroup>, model
         fullWidthItem {
             Panel {
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("搜索标题") })
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    types.forEach { (key, value) -> FilterChip(type == key, { type = key }, { Text(value) }) }
-                }
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     Choice("平台", platform, listOf("" to "全部") + items.map { it.platform }.distinct().sorted().map { it to it },
                         { platform = it }, Modifier.weight(1f))
-                    Choice("格式", format, listOf("" to "全部", "mp4" to "MP4", "mp3" to "MP3", "flac" to "FLAC"),
-                        { format = it }, Modifier.weight(1f))
+                    Choice("格式", mediaKind, listOf("" to "全部", "video" to "视频", "audio" to "音频"),
+                        { mediaKind = it }, Modifier.weight(1f))
                     Choice("排序", newest, listOf(true to "最新", false to "最早"), { newest = it }, Modifier.weight(1f))
                 }
                 Choice("分组", groupFilter, listOf("" to "全部分组") + groupOptions(groups),

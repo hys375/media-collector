@@ -2,6 +2,7 @@ package app.mediacollector.android.ui.tasks
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,7 +24,7 @@ internal fun TasksPage(tasks: List<DownloadTask>, groups: List<MediaGroup>, mode
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var deleting by remember { mutableStateOf<List<DownloadTask>>(emptyList()) }
     var managingGroups by remember { mutableStateOf(false) }
-    val active = tasks.count { it.state.active }
+    var pickingGroup by remember { mutableStateOf(false) }
     val grouped = tasks.filter { task ->
         when (groupFilter) {
             "" -> true
@@ -49,7 +50,7 @@ internal fun TasksPage(tasks: List<DownloadTask>, groups: List<MediaGroup>, mode
         fullWidthItem {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                 Box(Modifier.weight(1f)) {
-                    Heading("下载任务", if (active > 0) "$active 个任务等待或进行中" else "查看处理进度和任务记录。")
+                    Heading("下载任务")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton({ managingGroups = true }) { Text("管理分组") }
@@ -61,14 +62,32 @@ internal fun TasksPage(tasks: List<DownloadTask>, groups: List<MediaGroup>, mode
             }
         }
         fullWidthItem {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 FilterChip(!onlyActive, { onlyActive = false }, { Text("全部任务") })
                 FilterChip(onlyActive, { onlyActive = true }, { Text("待处理") })
+                Spacer(Modifier.weight(1f))
+                OutlinedButton(
+                    onClick = { pickingGroup = true },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier.height(32.dp).widthIn(max = 112.dp),
+                ) {
+                    Text(
+                        when (groupFilter) {
+                            "" -> "全部分组"
+                            UNGROUPED -> "未分组"
+                            else -> groups.firstOrNull { it.id == groupFilter }?.name ?: "全部分组"
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
-        }
-        fullWidthItem {
-            Choice("按分组筛选", groupFilter, listOf("" to "全部分组") + groupOptions(groups),
-                { groupFilter = it }, Modifier.fillMaxWidth())
         }
         if (editing) fullWidthItem {
             SelectionBar(
@@ -150,4 +169,15 @@ internal fun TasksPage(tasks: List<DownloadTask>, groups: List<MediaGroup>, mode
             dismissButton = { TextButton({ deleting = emptyList() }) { Text("取消") } })
     }
     if (managingGroups) GroupManagerDialog(groups, model) { managingGroups = false }
+    if (pickingGroup) {
+        GroupFilterDialog(
+            groups = groups,
+            selected = groupFilter,
+            onConfirm = {
+                groupFilter = it
+                pickingGroup = false
+            },
+            onDismiss = { pickingGroup = false },
+        )
+    }
 }
