@@ -40,7 +40,7 @@ internal fun HomePage(state: HomeState, groups: List<MediaGroup>, model: Collect
         fullWidthItem {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                 Box(Modifier.weight(1f)) {
-                    Heading("提取媒体", "粘贴或分享视频链接，将视频和音轨保存到设备。")
+                    Heading("提取媒体", "粘贴分享文案、视频链接或 BV/AV 号，将视频和音轨保存到设备。")
                 }
                 TextButton({ managingGroups = true }) { Text("管理分组") }
             }
@@ -67,8 +67,8 @@ internal fun HomePage(state: HomeState, groups: List<MediaGroup>, model: Collect
                         Text(if (state.adding) "正在添加任务" else if (state.audio) "提取 ${state.format.uppercase()}" else "保存 MP4 副本")
                     }
                 } else {
-                    OutlinedTextField(value = state.input, onValueChange = model::input, label = { Text("视频链接") },
-                    placeholder = { Text("https://www.bilibili.com/…") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    OutlinedTextField(value = state.input, onValueChange = model::input, label = { Text("视频链接、BV 号或 AV 号") },
+                    placeholder = { Text("粘贴分享文案、链接或 BV/AV 号") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp), isError = state.error.isNotBlank(),
                     trailingIcon = {
                         if (state.input.isNotEmpty()) IconButton(onClick = { model.input("") }) { Icon(Icons.Outlined.Close, "清空链接") }
@@ -142,7 +142,7 @@ internal fun HomePage(state: HomeState, groups: List<MediaGroup>, model: Collect
             }
         }
         if (state.info == null && state.localVideo == null && !state.parsing) {
-            item { Text("支持 Bilibili 及部分 yt-dlp 兼容站点。请仅保存有权下载的内容。", color = Secondary, style = MaterialTheme.typography.bodySmall) }
+            item { Text("支持分享文案、BV/AV 号、Bilibili 及部分 yt-dlp 兼容站点。请仅保存有权下载的内容。", color = Secondary, style = MaterialTheme.typography.bodySmall) }
         }
     }
     if (pickingGroup) {

@@ -19,12 +19,31 @@ logger = logging.getLogger("collector")
 INSPECT_TIMEOUT = 32
 INSPECT_SOCKET_TIMEOUT = 9
 PLAYLIST_TIMEOUT = 6
+SHARE_URL_PATTERN = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+", re.IGNORECASE)
+BVID_PATTERN = re.compile(r"(?<![A-Za-z0-9])[Bb][Vv]([1-9A-HJ-NP-Za-km-z]{10})(?![A-Za-z0-9])")
+AVID_PATTERN = re.compile(r"(?<![A-Za-z0-9])[Aa][Vv]([1-9][0-9]{0,14})(?![A-Za-z0-9])")
+URL_TRAILING_PUNCTUATION = ".,;:!?)]}>'\""
 
 
 class MediaError(Exception):
     def __init__(self, message: str, status_code: int = 422):
         super().__init__(message)
         self.status_code = status_code
+
+
+def video_input_url(value: str) -> str:
+    """Extract a video URL from share text, or build one from a bare BV/AV id."""
+    text = value.strip()
+    found = SHARE_URL_PATTERN.search(text)
+    if found:
+        return found.group(0).rstrip(URL_TRAILING_PUNCTUATION)
+    found = BVID_PATTERN.search(text)
+    if found:
+        return f"https://www.bilibili.com/video/BV{found.group(1)}"
+    found = AVID_PATTERN.search(text)
+    if found:
+        return f"https://www.bilibili.com/video/av{found.group(1)}"
+    raise MediaError("请输入视频分享链接、BV号或AV号。")
 
 
 def public_ip(address: str) -> bool:
@@ -192,7 +211,7 @@ def inspect_document(url: str, *options: str, optional: bool = False) -> dict:
 
 
 def inspect_video(url: str, media_type: str = "video") -> dict:
-    url = validate_url(url)
+    url = validate_url(video_input_url(url))
     parsed = urlsplit(url)
     params = parse_qs(parsed.query)
     host = parsed.hostname or ""

@@ -44,11 +44,10 @@ class MediaEngine(private val context: Context) {
     private val runtime = YoutubeDL.getInstance()
 
     fun address(text: String): String {
-        val value = Regex("https?://[^\\s<>]+", RegexOption.IGNORE_CASE).find(text)?.value
-            ?.trimEnd('。', '，', '）', ')', '>', '！', '？', '"', '\'')
-            ?: error("请输入有效的 HTTP 或 HTTPS 视频链接。")
+        val value = VideoLinks.resolve(text)
+            ?: error("请输入视频分享链接、BV号或AV号。")
         val url = runCatching { URI(value) }.getOrNull()
-        require(url?.host != null && url.userInfo == null && value.length <= 4096) { "请输入有效的 HTTP 或 HTTPS 视频链接。" }
+        require(url?.host != null && url.userInfo == null && value.length <= 4096) { "请输入视频分享链接、BV号或AV号。" }
         return value
     }
 

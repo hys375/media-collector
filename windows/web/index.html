@@ -7,8 +7,8 @@
   <title>Media Collector</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
   <script src="/assets/theme.js?v=startup-anchor"></script>
-  <link rel="stylesheet" href="/assets/style.css?v=1.3.9-files">
-  <script defer src="/assets/app.js?v=1.3.9-files"></script>
+  <link rel="stylesheet" href="/assets/style.css?v=1.4.0-links">
+  <script defer src="/assets/app.js?v=1.4.0-links"></script>
 </head>
 <body>
   <div id="desktop-loading" role="status">
@@ -66,18 +66,18 @@
     <main>
       <section id="home-page" data-page="home">
         <div class="page-heading heading-actions">
-          <div><h1 id="mode-title">视频提取</h1><p id="mode-description">粘贴链接，选择清晰度并保存视频。</p></div>
+          <div><h1 id="mode-title">视频提取</h1><p id="mode-description">粘贴分享文案、链接或 BV/AV 号，选择清晰度并保存视频。</p></div>
           <fieldset class="theme-control media-mode" aria-label="提取模式">
             <label><input class="sr-only" name="media-mode" type="radio" value="video" checked><span><svg class="icon" aria-hidden="true"><use href="#i-film"/></svg>视频提取</span></label>
             <label><input class="sr-only" name="media-mode" type="radio" value="audio"><span><svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>音乐提取</span></label>
           </fieldset>
         </div>
         <section class="panel link-panel" aria-labelledby="new-title">
-          <div class="section-title"><span class="tile violet"><svg class="icon"><use href="#i-link"/></svg></span><div><h2 id="new-title">新建视频任务</h2><p>支持 Bilibili、YouTube、Vimeo 及 yt-dlp 兼容网站</p></div></div>
+          <div class="section-title"><span class="tile violet"><svg class="icon"><use href="#i-link"/></svg></span><div><h2 id="new-title">新建视频任务</h2><p>支持分享文案、视频链接、BV/AV 号及 yt-dlp 兼容网站</p></div></div>
           <form id="inspect-form">
-            <label class="sr-only" for="video-url">视频网址</label>
+            <label class="sr-only" for="video-url">视频分享链接、BV 号或 AV 号</label>
             <div class="input-row">
-              <div class="link-field"><svg class="icon"><use href="#i-link"/></svg><input id="video-url" type="url" inputmode="url" placeholder="https://www.bilibili.com/video/…" aria-describedby="inspect-error" required maxlength="4096" autocomplete="off" spellcheck="false"><button type="button" id="link-action" class="icon-button" title="粘贴链接" aria-label="粘贴链接"><svg class="icon" aria-hidden="true"><use href="#i-clipboard"/></svg></button></div>
+              <div class="link-field"><svg class="icon"><use href="#i-link"/></svg><input id="video-url" type="text" inputmode="url" placeholder="粘贴分享文案、链接或 BV/AV 号" aria-describedby="inspect-error" maxlength="4096" autocomplete="off" spellcheck="false"><button type="button" id="link-action" class="icon-button" title="粘贴链接" aria-label="粘贴链接"><svg class="icon" aria-hidden="true"><use href="#i-clipboard"/></svg></button></div>
               <button class="button primary" id="inspect" type="submit"><span>解析链接</span><svg class="icon"><use href="#i-arrow"/></svg></button>
             </div>
             <p class="field-error" id="inspect-error" role="alert" hidden></p>

@@ -333,6 +333,11 @@ $("inspect-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (currentInspection) return;
   const url = videoInput.value.trim();
+  if (!url) {
+    showError("inspect-error", "请输入视频分享链接、BV号或AV号。");
+    videoInput.focus();
+    return;
+  }
   const request = new AbortController();
   currentInspection = request;
   const submit = $("inspect");
@@ -344,6 +349,8 @@ $("inspect-form").addEventListener("submit", async (event) => {
     const video = await api("/media/inspect", "POST", {url, media_type: mediaMode}, request.signal, 60000);
     if (currentInspection === request) {
       currentVideo = video;
+      videoInput.value = video.url;
+      updateLinkAction();
       showPreview(video);
     }
   } catch (error) {
@@ -414,7 +421,7 @@ for (const radio of document.querySelectorAll('input[name="media-mode"]')) {
     mediaMode = radio.value;
     const audio = mediaMode === "audio";
     $("mode-title").textContent = audio ? "音乐提取" : "视频提取";
-    $("mode-description").textContent = audio ? "从媒体链接提取音轨，保存为 MP3 或 FLAC。" : "粘贴链接，选择清晰度并保存视频。";
+    $("mode-description").textContent = audio ? "从分享文案、链接或 BV/AV 号提取音轨，保存为 MP3 或 FLAC。" : "粘贴分享文案、链接或 BV/AV 号，选择清晰度并保存视频。";
     $("new-title").textContent = audio ? "新建音乐任务" : "新建视频任务";
     $("quality-label").textContent = audio ? "默认音频格式" : "默认清晰度";
     if (latestSettings) setSettings(latestSettings);

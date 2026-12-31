@@ -5,7 +5,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
-$version = '1.3.9'
+$version = '1.4.0'
 $project = Split-Path -Parent $PSScriptRoot
 $cache = Join-Path $PSScriptRoot '.packages'
 $pythonArchive = 'python-3.14.11-embed-amd64.zip'

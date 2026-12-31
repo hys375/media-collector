@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from collector.app import create_app
 from collector.database import Database
 from collector.media import (EVENT_FIELDS, MediaError, format_selector, inspect_document, inspect_video, media_error,
-                             normalize_inspection, parse_event, validate_url)
+                             normalize_inspection, parse_event, validate_url, video_input_url)
 
 URL = "https://example.com/watch/123"
 VIDEO = {"id": "123", "title": "示例视频", "uploader": "作者", "thumbnail": "https://example.com/cover.jpg",
@@ -74,6 +74,31 @@ class MediaTests(unittest.TestCase):
             with self.assertRaisesRegex(MediaError, "域名"):
                 validate_url(URL)
         self.assertEqual(validate_url("https://8.8.8.8/file"), "https://8.8.8.8/file")
+
+    def test_share_text_and_bare_bilibili_ids_are_resolved(self):
+        share = "【示例视频-哔哩哔哩】 https://b23.tv/qXuE5y2"
+        self.assertEqual(video_input_url(share), "https://b23.tv/qXuE5y2")
+        self.assertEqual(video_input_url("分享 https://b23.tv/qXuE5y2。"), "https://b23.tv/qXuE5y2")
+        self.assertEqual(video_input_url("BV1GJ411x7h7"), "https://www.bilibili.com/video/BV1GJ411x7h7")
+        self.assertEqual(video_input_url("看看这个 BV1GJ411x7h7 有趣"),
+                         "https://www.bilibili.com/video/BV1GJ411x7h7")
+        self.assertEqual(video_input_url("【分享】av170001"), "https://www.bilibili.com/video/av170001")
+        self.assertEqual(video_input_url("https://www.bilibili.com/video/BV1GJ411x7h7?p=2"),
+                         "https://www.bilibili.com/video/BV1GJ411x7h7?p=2")
+        for bad in ("", "没有视频信息", "BV123", "av0", "ftp://example.com/video"):
+            with self.subTest(bad=bad), self.assertRaises(MediaError):
+                video_input_url(bad)
+
+    def test_inspect_video_accepts_share_text_and_bare_ids(self):
+        with patch("collector.media.validate_url", side_effect=lambda value, **kwargs: value), patch(
+                "collector.media.inspect_document", return_value=VIDEO) as inspect:
+            shared = inspect_video("【示例视频】 https://b23.tv/qXuE5y2")
+            bvid = inspect_video("BV1GJ411x7h7")
+            avid = inspect_video("av170001")
+        self.assertEqual(shared["url"], "https://b23.tv/qXuE5y2")
+        self.assertEqual(bvid["url"], "https://www.bilibili.com/video/BV1GJ411x7h7")
+        self.assertEqual(avid["url"], "https://www.bilibili.com/video/av170001")
+        self.assertEqual(inspect.call_count, 3)
 
     def test_inspection_and_formats(self):
         info = normalize_inspection({"title": "合集", "playlist_count": 4, "entries": [VIDEO]}, URL + "?list=42")
