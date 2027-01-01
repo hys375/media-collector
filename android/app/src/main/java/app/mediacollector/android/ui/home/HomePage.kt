@@ -1,5 +1,6 @@
 package app.mediacollector.android.ui.home
 
+import app.mediacollector.android.engine.qualityLabel
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -116,9 +117,10 @@ internal fun HomePage(state: HomeState, groups: List<MediaGroup>, model: Collect
                     if (info.author.isNotBlank()) Text(info.author, color = Secondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SmallLabel(info.platform)
+                        if (info.access.isNotEmpty()) SmallLabel(info.access)
                         if (info.duration > 0) SmallLabel(timeText(info.duration))
                     }
-                    val supported = if (state.audio) info.audio != null else info.streams.any { it.hasVideo }
+                    val supported = if (state.audio) info.audio != null else info.videoStreams.isNotEmpty()
                     if (state.audio) {
                         info.audio?.let { audio ->
                             val bitrate = if (audio.rate > 0) " · ${audio.rate.toInt()} kbps" else ""
@@ -127,7 +129,10 @@ internal fun HomePage(state: HomeState, groups: List<MediaGroup>, model: Collect
                         if (supported) Choice("输出格式", state.format, listOf("mp3" to "MP3", "flac" to "FLAC"), model::chooseFormat)
                         if (state.format == "flac") Text("有损音源转换成 FLAC 不会恢复已经丢失的音质。", color = Secondary, style = MaterialTheme.typography.bodySmall)
                     } else if (supported) {
-                        Choice("MP4 清晰度", state.height, listOf(0 to "最佳可用") + info.heights.map { it to "${it}P" }, model::chooseHeight)
+                        Choice("MP4 清晰度", state.height, listOf(0 to "最佳可用") + info.heights.map { height ->
+                            val fps = info.videoStreams.filter { it.option == height }.maxOfOrNull { it.fps } ?: 0.0
+                            height to (qualityLabel(height) + if (fps > 0 && info.platform == "Bilibili") " · ${Math.round(fps)} fps" else "")
+                        }, model::chooseHeight)
                     }
                     if (!supported) Text(if (state.audio) "这个来源没有可用音轨。" else "这个来源没有可用视频流。", color = MaterialTheme.colorScheme.error)
                     if (info.collection && supported) Row(verticalAlignment = Alignment.CenterVertically) {

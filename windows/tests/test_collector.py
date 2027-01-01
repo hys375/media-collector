@@ -267,6 +267,33 @@ class ApiTests(unittest.TestCase):
             time.sleep(0.04)
         self.fail(f"Unexpected task state: {task}")
 
+    def test_sync_and_logout_preserve_local_media(self):
+        root = self.folder / "output" / "Bilibili"
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / "test [BV1GJ411x7h7_p2].mp4"
+        path.write_bytes(b"test")
+        (root / "unrelated.mp4").write_bytes(b"other")
+        self.assertEqual(self.client.post("/api/library/sync").json()["added"], 1)
+        row = self.client.get("/api/library").json()["items"][0]
+        self.assertEqual(row["source_url"], "https://www.bilibili.com/video/BV1GJ411x7h7?p=2")
+        self.client.patch("/api/library/" + row["id"],json={"title":"Renamed"})
+        with patch("collector.bili.SESSION", self.folder / "session"), patch("collector.bili.PENDING", self.folder / "pending"):
+            self.assertEqual(self.client.post("/api/bili/logout").json(), {"state":"guest"})
+        self.assertEqual(self.client.post("/api/library/sync").json()["added"],0)
+        result = self.client.get("/api/library").json()
+        self.assertEqual(result["total"],1)
+        self.assertEqual(result["items"][0]["title"],"Renamed")
+        self.assertTrue(path.exists())
+
+    def test_rate_settings(self):
+        data = self.client.get("/api/settings").json()
+        self.assertEqual(data["rate_limit_kib"],0)
+        data.update(rate_limit_kib=512, default_quality="1080-high")
+        self.assertEqual(self.client.put("/api/settings",json=data).status_code,200)
+        self.assertEqual(self.client.get("/api/settings").json()["rate_limit_kib"],512)
+        for rate in (-1, 1048577, True, 1.5):
+            self.assertEqual(self.client.put("/api/settings",json=dict(data, rate_limit_kib=rate)).status_code,422)
+
     def test_progress_completion_and_history(self):
         task_id = self.create()
         progress = self.wait_for(task_id, lambda t: t["progress"] == 25)

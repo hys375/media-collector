@@ -7,8 +7,8 @@
   <title>Media Collector</title>
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
   <script src="/assets/theme.js?v=startup-anchor"></script>
-  <link rel="stylesheet" href="/assets/style.css?v=1.4.0-links">
-  <script defer src="/assets/app.js?v=1.4.0-links"></script>
+  <link rel="stylesheet" href="/assets/style.css?v=library-5">
+  <script defer src="/assets/app.js?v=library-5"></script>
 </head>
 <body>
   <div id="desktop-loading" role="status">
@@ -36,6 +36,7 @@
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5m-11 5v-5h5m-4-3a8 8 0 0 1 13-3l2 6M4 12l2 6a8 8 0 0 0 13-3"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 10h4v4h-4zM9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/></symbol>
+    <symbol id="i-account" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></symbol>
     <symbol id="i-display" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19m0-14-1.4 1.4M6.4 17.6 5 19"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.6 14.2A8.7 8.7 0 0 1 9.8 3.4 8.7 8.7 0 1 0 20.6 14.2Z"/></symbol>
@@ -123,7 +124,7 @@
       </section>
 
       <section id="history-page" data-page="history" hidden>
-        <div class="page-heading heading-actions"><div><h1>媒体资料库</h1><p>查找已保存的视频和音频，查看来源与文件位置。</p></div><div class="heading-buttons"><button type="button" id="history-manage-groups" class="button secondary">管理分组</button><button type="button" id="history-edit" class="button secondary" disabled>编辑</button></div></div>
+        <div class="page-heading heading-actions"><div><h1>媒体资料库</h1><p>查找已保存的视频和音频，查看来源与文件位置。</p></div><div class="heading-buttons"><button type="button" id="library-sync" class="button secondary" title="从保存目录补录缺失的下载记录，不删除现有记录"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>同步本地</button><button type="button" id="history-manage-groups" class="button secondary">管理分组</button><button type="button" id="history-edit" class="button secondary" disabled>编辑</button></div></div>
         <section class="panel list-panel">
           <div class="panel-header"><div><h2>已保存媒体</h2><p id="history-total">正在加载资料库</p></div>
             <div class="filters library-filters">
@@ -147,6 +148,13 @@
       <section id="settings-page" data-page="settings" hidden>
         <div class="page-heading"><h1>设置</h1><p>管理视频保存位置、下载偏好与运行环境。</p></div>
         <div class="settings-grid">
+          <section class="panel settings-panel appearance-panel" aria-labelledby="account-title">
+            <div class="section-title">
+              <span class="tile violet"><svg class="icon" aria-hidden="true"><use href="#i-account"/></svg></span>
+              <div><h2 id="account-title">账号</h2><p id="account-status" role="status">正在检查 B 站登录状态…</p></div>
+            </div>
+            <button type="button" class="button secondary" id="bili-account">登录 B 站</button>
+          </section>
           <section class="panel settings-panel appearance-panel" aria-labelledby="theme-title">
             <div class="section-title"><span class="tile violet"><svg class="icon" aria-hidden="true"><use href="#i-display"/></svg></span><div><h2 id="theme-title">主题</h2><p id="theme-note" role="status">切换后立即生效，当前界面会记住选择。</p></div></div>
             <fieldset class="theme-control" aria-labelledby="theme-title" aria-describedby="theme-note">
@@ -174,11 +182,19 @@
                   <small id="audio-directory-hint">媒体按来源平台存放在对应目录下。</small>
                 </div>
                 <div class="preferences-row">
-                  <label>默认清晰度<select id="default-quality"><option value="best">最佳可用</option><option value="1080">1080P</option><option value="720">720P</option><option value="480">480P</option></select></label>
+                  <label>默认清晰度<select id="default-quality"><option value="best">最佳可用</option><option value="4320">8K</option><option value="2160">4K</option><option value="1440">1440P</option><option value="1080-high">1080P 高码率（大会员）</option><option value="1080-fps">1080P 高帧率</option><option value="1080">1080P</option><option value="720">720P</option><option value="480">480P</option><option value="360">360P</option></select></label>
                   <label>同时下载数<input id="max-concurrent" type="number" min="1" max="8" step="1" required></label>
                   <label>默认视频格式<select id="default-video-format"><option value="mp4">MP4 优先</option><option value="auto">自动</option></select></label>
                   <label>默认音频格式<select id="default-audio-format"><option value="mp3">MP3</option><option value="flac">FLAC</option></select></label>
                   <label>默认 MP3 质量<select id="default-audio-quality"><option value="vbr">高质量 VBR</option><option value="320">320 kbps</option></select></label>
+                </div>
+                <div class="speed-setting">
+                  <label for="rate-limit">单任务下载限速</label>
+                  <div class="speed-input">
+                    <input id="rate-limit" type="number" inputmode="decimal" min="0" max="1024" step="any" placeholder="0" required aria-describedby="rate-hint">
+                    <select id="rate-unit" aria-label="限速单位"><option value="1024">MiB/s</option><option value="1">KiB/s</option></select>
+                  </div>
+                  <small id="rate-hint">0 表示不限速。保存后对新开始的任务生效。</small>
                 </div>
                 <button class="button primary" type="submit" id="save-settings">保存设置</button>
               </fieldset>
@@ -195,6 +211,19 @@
     </main>
   </div>
 
+  <dialog id="bili-dialog" aria-labelledby="bili-title">
+    <div class="dialog-header"><h2 id="bili-title">B 站账号</h2><button class="icon-button" type="button" id="bili-close" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <div id="bili-summary">
+      <strong id="bili-state" role="status">正在检查登录状态…</strong>
+      <p>Windows 会加密保存会话。退出后，已经启动的下载可能继续。</p>
+      <div class="bili-actions">
+        <button type="button" class="button primary" id="bili-login">重新登录</button>
+        <button type="button" class="text-link" id="bili-refresh">刷新状态</button>
+        <button type="button" class="text-link" id="bili-logout">退出登录</button>
+      </div>
+    </div>
+    <div id="bili-panel"></div>
+  </dialog>
   <dialog id="task-dialog" aria-labelledby="dialog-title">
     <div class="dialog-header"><h2 id="dialog-title">任务详情</h2><button class="icon-button" id="close-dialog" aria-label="关闭" type="button"><svg class="icon"><use href="#i-close"/></svg></button></div>
     <div id="dialog-content"></div>

@@ -177,7 +177,8 @@ class DownloadRepository(
                 directory.deleteRecursively()
                 return@withContext
             }
-            val proxy = dao.preferences()?.proxy.orEmpty()
+            val prefs = dao.preferences() ?: Settings()
+            val proxy = prefs.proxy
             check(directory.isDirectory || directory.mkdirs()) { "无法创建下载临时目录。" }
             val media = engine.inspect(task.url, proxy)
             val image = storage.cover(media.thumbnail, directory, proxy)
@@ -191,21 +192,23 @@ class DownloadRepository(
             if (task.audio) {
                 val stream = media.streams.filter { it.hasAudio && !it.hasVideo }.maxByOrNull { it.rate }
                     ?: media.audio ?: error("该资源没有可访问的音轨。")
-                val audio = transfer(task.id, task.attempt, media, stream, directory, "audio", proxy, 0f, 0.92f)
+                val audio = transfer(task.id, task.attempt, media, stream, directory, "audio", prefs, 0f, 0.92f)
                 progress(task.id, task.attempt, Stage.processing, 0.94f)
                 engine.convertAudio(audio, output, media, task.mp3Quality, cover)
             } else {
-                // The output is a real MP4 and video is stream-copied, so only
-                // accept MP4/H.264 video rather than renaming WebM/VP9/AV1.
-                val stream = media.streams.filter { it.hasVideo && (task.height == 0 || it.height == task.height) &&
-                    it.ext == "mp4" && it.video.startsWith("avc") }
-                    .maxByOrNull { it.rate }
-                    ?: error("所选清晰度没有可用的 MP4/H.264 视频，请重新解析后选择其他清晰度。")
+                val bili = media.platform == "Bilibili"
+                val videos = if (bili) media.videoStreams else media.videoStreams.filter {
+                    it.ext == "mp4" && it.video.startsWith("avc")
+                }
+                val choices = if (task.height == 0) videos else videos.filter { it.option == task.height }
+                    .ifEmpty { videos.filter { it.option > 0 && it.height == task.height } } // Previously queued pixel heights
+                val stream = (if (bili) choices.maxWithOrNull(compareBy<Stream>({ it.tier }, { it.fps }, { it.rate }))
+                    else choices.maxByOrNull { it.rate }) ?: error("所选清晰度没有可用的 MP4 视频，请重新选择。")
                 val audioStream = if (stream.hasAudio) null else media.streams.filter { it.hasAudio && !it.hasVideo }
                     .maxWithOrNull(compareBy<Stream>({ it.audio.startsWith("mp4a") }, { it.rate }))
                 val first = if (audioStream == null) 0.92f else 0.69f
-                val video = transfer(task.id, task.attempt, media, stream, directory, "video", proxy, 0f, first)
-                val audio = audioStream?.let { transfer(task.id, task.attempt, media, it, directory, "audio", proxy, first, 0.92f) }
+                val video = transfer(task.id, task.attempt, media, stream, directory, "video", prefs, 0f, first)
+                val audio = audioStream?.let { transfer(task.id, task.attempt, media, it, directory, "audio", prefs, first, 0.92f) }
                 progress(task.id, task.attempt, Stage.processing, 0.94f)
                 engine.mergeVideo(video, audio, output, (audioStream ?: stream).audio)
             }
@@ -247,7 +250,7 @@ class DownloadRepository(
         }
     }
 
-    private suspend fun transfer(id: String, attempt: Int, media: MediaInfo, stream: Stream, directory: File, name: String, proxy: String,
+    private suspend fun transfer(id: String, attempt: Int, media: MediaInfo, stream: Stream, directory: File, name: String, prefs: Settings,
                                  from: Float, to: Float): File = coroutineScope {
         progress(id, attempt, Stage.downloading, from, bytes = stream.bytes.takeIf { it > 0 })
         val events = Channel<Transfer>(Channel.CONFLATED)
@@ -255,7 +258,7 @@ class DownloadRepository(
             for (event in events) progress(id, attempt, Stage.downloading, event.fraction?.let { from + it * (to - from) }, event)
         }
         try {
-            engine.transfer(media, stream, File(directory, "$name-${stream.id}.${stream.ext}"), proxy) { events.trySend(it) }
+            engine.transfer(media, stream, File(directory, "$name-${stream.id}.${stream.ext}"), prefs.proxy, prefs.rateLimitBytes) { events.trySend(it) }
         } finally {
             events.close()
             observer.join()

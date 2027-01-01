@@ -1,6 +1,17 @@
 package app.mediacollector.android.ui.settings
 
 import android.os.Build
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import app.mediacollector.android.BiliLoginActivity
+import app.mediacollector.android.engine.Bili
+import app.mediacollector.android.engine.HIGH_BITRATE
+import app.mediacollector.android.engine.HIGH_FPS
+import app.mediacollector.android.engine.qualityLabel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,10 +36,49 @@ internal fun SettingsPage(saved: Settings, environment: Environment, model: Coll
     var quality by rememberSaveable(saved.mp3Quality) { mutableStateOf(saved.mp3Quality) }
     var concurrency by rememberSaveable(saved.concurrency) { mutableIntStateOf(saved.concurrency) }
     var proxy by rememberSaveable(saved.proxy) { mutableStateOf(saved.proxy) }
-    val unchanged = height == saved.height && format == saved.audioFormat && quality == saved.mp3Quality &&
+    val mib = 1024 * 1024
+    var unit by rememberSaveable(saved.rateLimitBytes) {
+        mutableIntStateOf(if (saved.rateLimitBytes in 1L until mib.toLong()) 1024 else mib)
+    }
+    var limit by rememberSaveable(saved.rateLimitBytes) {
+        mutableStateOf(saved.rateLimitBytes.toBigDecimal().divide(unit.toBigDecimal()).stripTrailingZeros().toPlainString())
+    }
+    val rate = rateBytes(limit, unit)
+    val unchanged = rate == saved.rateLimitBytes && height == saved.height && format == saved.audioFormat && quality == saved.mp3Quality &&
         concurrency == saved.concurrency && proxy == saved.proxy
+    val context = LocalContext.current
+    var revision by remember { mutableIntStateOf(0) }
+    var status by remember { mutableStateOf("正在检查…") }
+    var signed by remember { mutableStateOf(Bili.token() != null) }
+    val login = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        model.accountChanged()
+        revision++
+    }
+    LaunchedEffect(revision) {
+        signed = Bili.token() != null
+        status = withContext(Dispatchers.IO) { Bili.account() }
+    }
     PageGrid(largeLayout) {
         fullWidthItem { Heading("设置") }
+        fullWidthItem {
+            Panel {
+                Text("B 站账号 · $status", style = MaterialTheme.typography.titleMedium)
+                if (!signed) Text("在应用内扫码、输入短信验证码或使用密码登录。", color = Secondary)
+                Row {
+                    if (signed) {
+                        TextButton(onClick = { revision++ }) { Text("刷新状态") }
+                        TextButton(onClick = {
+                            Bili.logout {
+                                model.accountChanged()
+                                revision++
+                            }
+                        }) { Text("退出登录") }
+                    } else Button(onClick = { login.launch(Intent(context, BiliLoginActivity::class.java)) }) {
+                        Text("登录 B 站")
+                    }
+                }
+            }
+        }
         fullWidthItem {
             Panel {
                 Text("设备与布局", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -50,15 +100,23 @@ internal fun SettingsPage(saved: Settings, environment: Environment, model: Coll
         item {
             Panel {
                 Text("下载偏好", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Choice("默认视频清晰度", height, listOf(0 to "最佳可用", 4320 to "8K", 2160 to "4K", 1440 to "1440P",
+                    HIGH_FPS to qualityLabel(HIGH_FPS), HIGH_BITRATE to qualityLabel(HIGH_BITRATE),
+                    1080 to "1080P", 720 to "720P", 480 to "480P", 360 to "360P"), { height = it })
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Choice("默认视频清晰度", height, listOf(0 to "最佳可用", 1080 to "1080P", 720 to "720P", 480 to "480P"),
-                        { height = it }, Modifier.weight(1f))
                     Choice("默认音频格式", format, listOf("mp3" to "MP3", "flac" to "FLAC"), { format = it }, Modifier.weight(1f))
+                    Choice("MP3 音质", quality, listOf("vbr" to "高质量 VBR", "320" to "320 kbps"), { quality = it }, Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Choice("MP3 音质", quality, listOf("vbr" to "高质量 VBR", "320" to "320 kbps"), { quality = it }, Modifier.weight(1f))
                     Choice("同时下载数", concurrency, (1..4).map { it to "$it 个" }, { concurrency = it }, Modifier.weight(1f))
+                    Choice("限速单位", unit, listOf(1024 to "KiB/s", mib to "MiB/s"), { unit = it }, Modifier.weight(1f))
                 }
+                OutlinedTextField(value = limit, onValueChange = { limit = it }, singleLine = true,
+                    label = { Text("单任务下载限速（" + (if (unit == mib) "MiB/s" else "KiB/s") + "）") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(), isError = rate == null,
+                    supportingText = { Text(if (rate == null) "请输入 0 或 1 KiB/s 至 1024 MiB/s 之间的数值"
+                        else "0 表示不限速。保存后对新开始的任务生效。") })
             }
         }
         item {
@@ -79,7 +137,7 @@ internal fun SettingsPage(saved: Settings, environment: Environment, model: Coll
                     supportingText = { Text("留空直连。支持 HTTP 和 SOCKS5。") })
                 if (Build.VERSION.SDK_INT >= 37 && proxy.isNotBlank()) TextButton(allowLocalProxy) { Text("允许连接局域网代理") }
                 Button(onClick = { model.saveSettings(saved.copy(height = height, audioFormat = format, mp3Quality = quality,
-                    concurrency = concurrency, proxy = proxy)) }, enabled = !unchanged, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    concurrency = concurrency, proxy = proxy, rateLimitBytes = rate ?: return@Button)) }, enabled = rate != null && !unchanged, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp)) { Text("保存设置") }
             }
         }

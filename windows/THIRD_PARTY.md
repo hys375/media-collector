@@ -12,3 +12,9 @@
 启动器沿用原工程的小电视图标，原工程标注的图标来源为 [Simple Icons](https://www.iconarchive.com/show/simple-icons-by-simpleicons-team/bilibili-icon.html)。
 
 Python 依赖版本见 `requirements.txt` 和 `launcher/portable-requirements.txt`。分发完整版时，请按实际打包版本保留对应许可、通知和适用的源码提供材料，并检查运行时分发条款。
+
+### B 站登录组件
+
+- [JSEncrypt 3.5.4](https://github.com/travist/jsencrypt) 用于按接口要求加密密码，许可证见 `windows/web/bili/LICENSE.txt`。
+- [qrcode-generator 2.0.4](https://github.com/kazuhikoarase/qrcode-generator) 用于在本机生成二维码，MIT 许可，版权归 Kazuhiko Arase 所有。
+- 需要人机验证时按需加载极验官方组件。登录表单和验证组件分别运行在隔离的页面中。

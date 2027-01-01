@@ -1,17 +1,12 @@
-﻿; Build the full edition package and ZIP first, then build this installer:
-;   .\launcher\portable.ps1 -BuildDirectory .\dist\build-1.4.0-full
-;   .\launcher\setup.ps1 -Iscc <path to Inno Setup 6 ISCC.exe>
-;
-; The installer does not include runtime\webview2. It uses the system
-; Evergreen WebView2 Runtime and installs it with the bundled Microsoft
-; bootstrapper when no runtime is detected.
-
+﻿; Build the lite ZIP first with portable.ps1 -WithoutWebView2.
+; The installer uses the system WebView2 runtime.
 #define AppName "Media Collector"
-#define AppVersion "1.4.0"
+#define AppVersion "1.4.2"
 #define AppExe "Media Collector.exe"
 #ifndef AppSource
-#define AppSource "..\dist\build-1.4.0-full\Media Collector"
+#define AppSource "..\dist\build-1.4.2-lite\Media Collector"
 #endif
+
 #define WebView2Bootstrapper ".packages\MicrosoftEdgeWebView2Setup.exe"
 
 [Setup]
@@ -61,6 +56,7 @@ Type: filesandordirs; Name: "{app}\runtime\webview2"
 
 [Files]
 Source: "{#AppSource}\*"; DestDir: "{app}"; Excludes: "runtime\webview2\*"; Flags: ignoreversion recursesubdirs
+
 Source: "{#WebView2Bootstrapper}"; Flags: dontcopy
 
 [Icons]
@@ -98,11 +94,11 @@ begin
   Result := '';
   if IsWebView2RuntimeInstalled then Exit;
 
-  if MsgBox('未检测到 Microsoft Edge WebView2 Runtime，Media Collector 需要它来显示界面。' + #13#10#13#10 +
+  if SuppressibleMsgBox('未检测到 Microsoft Edge WebView2 Runtime，Media Collector 需要它来显示界面。' + #13#10#13#10 +
     '安装程序将联网下载并安装 WebView2 Runtime，可能需要几分钟。' + #13#10#13#10 +
-    '是否继续安装？', mbConfirmation, MB_YESNO) <> IDYES then
+    '是否继续安装？', mbConfirmation, MB_YESNO, IDNO) <> IDYES then
   begin
-    Result := '安装已取消：缺少 Microsoft Edge WebView2 Runtime。';
+    Result := '安装已取消。若无法联网安装 WebView2，可使用自带运行时的完整版压缩包。';
     Exit;
   end;
 

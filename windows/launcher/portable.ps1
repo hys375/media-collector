@@ -5,7 +5,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
-$version = '1.4.0'
+$version = '1.4.2'
 $project = Split-Path -Parent $PSScriptRoot
 $cache = Join-Path $PSScriptRoot '.packages'
 $pythonArchive = 'python-3.14.11-embed-amd64.zip'
@@ -68,6 +68,7 @@ foreach ($directory in @('collector', 'web', 'bin')) {
     if ($directory -eq 'bin') { $files = $files | Where-Object Name -in 'ffmpeg.exe','ffprobe.exe','FFmpeg-LICENSE.txt' }
     foreach ($file in $files) { Copy-Item -LiteralPath $file.FullName -Destination $destination }
 }
+Copy-Item -LiteralPath (Join-Path $project 'web/bili') -Destination (Join-Path $app 'web/bili') -Recurse
 foreach ($file in @('ffmpeg.exe', 'ffprobe.exe', 'FFmpeg-LICENSE.txt')) {
     if (-not (Test-Path -LiteralPath (Join-Path $app "bin/$file"))) { throw "Missing $file from project bin directory." }
 }

@@ -24,10 +24,10 @@ from .config import ACTIVE, BASE_URL, DATABASE, HOST, MAX_WORKERS, PORT, STATIC,
 from .database import Database
 from .downloads import DownloadManager
 from .audio import COVERS
-from . import local_media
+from . import bili, local_media
 from .media import HIDDEN_WINDOW, PROCESS_OPTIONS, MediaError, inspect_video
 
-Quality = Literal["best", "1080", "720", "480"]
+Quality = Literal["best", "4320", "2160", "1440", "1080-high", "1080-fps", "1080", "720", "480", "360"]
 Platform = Literal["Bilibili", "YouTube", "Vimeo", "Douyin", "Other", "本地视频"]
 MediaType = Literal["video", "audio"]
 AudioQuality = Literal["vbr", "320"]
@@ -61,6 +61,7 @@ class DownloadRequest(Payload):
 class SettingsRequest(Payload):
     download_dir: Annotated[str, Field(min_length=1, max_length=1024)]
     default_quality: Quality
+    rate_limit_kib: Annotated[int, Field(strict=True, ge=0, le=1048576)] | None = None
     max_concurrent: Annotated[int, Field(strict=True, ge=1, le=MAX_WORKERS)]
     audio_dir: Annotated[str, Field(min_length=1, max_length=1024)] | None = None
     default_video_format: Literal["mp4", "auto"] | None = None
@@ -176,6 +177,7 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         db.initialize()
+        await run_in_threadpool(db.sync_library)
         app.state.downloads = DownloadManager(db)
         try:
             yield
@@ -199,6 +201,15 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' http: https:; "
                                                         "object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+        if request.url.path == "/assets/bili/index.html":
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'")
+        if request.url.path == "/assets/bili/check.html":
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; script-src 'self' https://*.geetest.com https://*.geevisit.com; "
+                "style-src 'unsafe-inline' https://*.geetest.com https://*.geevisit.com; "
+                "img-src data: blob: https://*.geetest.com https://*.geevisit.com; "
+                "connect-src https://*.geetest.com https://*.geevisit.com; frame-ancestors 'self'; base-uri 'none'")
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
@@ -264,6 +275,15 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
         if not db.delete_group(group_id.hex):
             raise MediaError("找不到这个分组。", 404)
         return {"deleted": True}
+
+    @app.post("/api/bili/login/{action}")
+    def login(action: str, fields: dict[str, str], request: Request):
+        if request.headers.get("x-collector-login") != "1":
+            raise MediaError("请从下载器登录。", 403)
+        return bili.login(action, fields)
+
+    app.get("/api/bili/status")(bili.status)
+    app.post("/api/bili/logout")(bili.logout)
 
     @app.post("/api/videos/inspect")
     def inspect(payload: InspectRequest):
@@ -340,7 +360,8 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
                 raise MediaError("视频提取支持 MP4 优先或自动格式。")
             available = {choice["value"] for choice in video["qualities"]}
             default = settings["default_quality"]
-            quality = payload.quality or (default if default in available else "best")
+            fallback = "1080" if default.startswith("1080") and "1080" in available else "best"
+            quality = payload.quality or (default if default in available else fallback)
             if quality not in available:
                 raise MediaError("该视频未提供所选清晰度，请从解析结果中选择。")
         if payload.playlist and not video["playlist_url"]:
@@ -412,6 +433,12 @@ def create_app(database: Path = DATABASE, port: int = PORT) -> FastAPI:
     @app.post("/api/downloads/{task_id}/open-folder")
     def open_download_folder(task_id: UUID, request: Request):
         return open_folder(request.app.state.downloads.require(task_id.hex)["file_path"])
+
+    @app.post("/api/library/sync")
+    def sync_library(request: Request):
+        # Do not scan between the final rename and registration of a download.
+        with request.app.state.downloads.lock:
+            return {"added": db.sync_library()}
 
     @app.get("/api/library")
     def library(media_type: MediaType | None = None, platform: Platform | None = None,

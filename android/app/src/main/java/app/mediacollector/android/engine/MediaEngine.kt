@@ -23,7 +23,7 @@ import kotlin.coroutines.resumeWithException
 
 data class Stream(
     val id: String, val height: Int, val video: String, val audio: String,
-    val ext: String, val rate: Double, val bytes: Long
+    val ext: String, val rate: Double, val bytes: Long, val fps: Double = 0.0, val tier: Int = height, val option: Int = tier
 ) {
     val hasVideo get() = video.isNotBlank() && video != "none"
     val hasAudio get() = audio.isNotBlank() && audio != "none"
@@ -32,9 +32,15 @@ data class Stream(
 data class MediaInfo(
     val url: String, val id: String, val title: String, val author: String,
     val platform: String, val thumbnail: String, val duration: Long,
-    val streams: List<Stream>, val collection: Boolean, val requestUrl: String
+    val streams: List<Stream>, val collection: Boolean, val requestUrl: String, val access: String = ""
 ) {
-    val heights get() = streams.filter { it.hasVideo }.map { it.height }.filter { it > 0 }.distinct().sortedDescending()
+    val videoStreams get() = streams.filter { stream ->
+        stream.hasVideo && (platform != "Bilibili" || (stream.ext == "mp4" &&
+            listOf("avc", "hev1", "hvc1", "av01").any { stream.video.startsWith(it) }))
+    }
+    val heights get() = videoStreams.filter { it.tier > 0 }
+        .sortedWith(compareByDescending<Stream> { it.tier }.thenBy { it.option })
+        .map { it.option }.distinct()
     val audio get() = streams.filter { it.hasAudio }.maxByOrNull { it.rate }
 }
 
@@ -60,6 +66,9 @@ class MediaEngine(private val context: Context) {
         return args
     }
 
+    private fun execute(url: String, args: YoutubeDLRequest) =
+        Bili.execute(context, url, args) { runtime.execute(it) }
+
     suspend fun version(): String = runInterruptible(Dispatchers.IO) {
         runtime.init(context)
         val result = runtime.execute(request().addOption("--version"))
@@ -78,7 +87,7 @@ class MediaEngine(private val context: Context) {
             runInterruptible(Dispatchers.IO) {
                 runtime.init(context)
                 val url = address(input)
-                val result = runtime.execute(request(url, proxy).addOption("--no-playlist")
+                val result = execute(url, request(url, proxy).addOption("--no-playlist")
                     .addOption("--playlist-items", "1").addOption("--dump-single-json"))
                 requireSuccess(result, "无法解析这个链接。")
                 val info = JSONObject(result.out)
@@ -91,7 +100,7 @@ class MediaEngine(private val context: Context) {
                         // first playable item so the preview has real formats.
                         val itemUrl = first.text("webpage_url").ifBlank { first.text("url") }
                         check(itemUrl.startsWith("http")) { "合集条目没有可访问的链接。" }
-                        val itemResult = runtime.execute(request(itemUrl, proxy).addOption("--no-playlist")
+                        val itemResult = execute(itemUrl, request(itemUrl, proxy).addOption("--no-playlist")
                             .addOption("--dump-single-json"))
                         requireSuccess(itemResult, "无法解析合集条目。")
                         mediaInfo(JSONObject(itemResult.out), itemUrl)
@@ -109,7 +118,7 @@ class MediaEngine(private val context: Context) {
         withTimeout(60_000) {
             runInterruptible(Dispatchers.IO) {
                 runtime.init(context)
-                val result = runtime.execute(request(input, proxy).addOption("--yes-playlist")
+                val result = execute(input, request(input, proxy).addOption("--yes-playlist")
                     .addOption("--flat-playlist").addOption("--dump-single-json"))
                 requireSuccess(result, "无法读取合集。")
                 val entries = JSONObject(result.out).optJSONArray("entries") ?: error("这个链接没有可识别的合集。")
@@ -126,7 +135,7 @@ class MediaEngine(private val context: Context) {
     }
 
     suspend fun transfer(
-        info: MediaInfo, stream: Stream, target: File, proxy: String, onProgress: (Transfer) -> Unit
+        info: MediaInfo, stream: Stream, target: File, proxy: String, rateLimitBytes: Long, onProgress: (Transfer) -> Unit
     ): File = runInterruptible(Dispatchers.IO) {
         runtime.init(context)
         require(stream.id.matches(Regex("[A-Za-z0-9_.-]+"))) { "网站返回了无法识别的媒体格式。" }
@@ -136,15 +145,18 @@ class MediaEngine(private val context: Context) {
             .addOption("--progress-template", "download:mc:%(progress.downloaded_bytes)s:%(progress.total_bytes,progress.total_bytes_estimate)s:%(progress.speed)s:%(progress.eta)s")
             .addOption("--no-overwrites").addOption("--continue").addOption("-f", stream.id)
             .addOption("-o", target.absolutePath)
+        if (rateLimitBytes > 0) args.addOption("--limit-rate", rateLimitBytes.toString())
         val processId = UUID.randomUUID().toString()
         try {
-            val result = runtime.execute(args, processId) { _, _, line ->
-                if (line.startsWith("mc:")) {
-                    val fields = line.split(':')
-                    val read = fields.getOrNull(1)?.toDoubleOrNull()?.toLong()
-                    val total = fields.getOrNull(2)?.toDoubleOrNull()?.toLong()?.takeIf { it > 0 }
-                    onProgress(Transfer(if (read != null && total != null) (read.toFloat() / total).coerceIn(0f, 1f) else null,
-                        fields.getOrNull(3)?.toDoubleOrNull()?.toLong(), fields.getOrNull(4)?.toDoubleOrNull()?.toLong(), total))
+            val result = Bili.execute(context, info.url, args) { command ->
+                runtime.execute(command, processId) { _, _, line ->
+                    if (line.startsWith("mc:")) {
+                        val fields = line.split(':')
+                        val read = fields.getOrNull(1)?.toDoubleOrNull()?.toLong()
+                        val total = fields.getOrNull(2)?.toDoubleOrNull()?.toLong()?.takeIf { it > 0 }
+                        onProgress(Transfer(if (read != null && total != null) (read.toFloat() / total).coerceIn(0f, 1f) else null,
+                            fields.getOrNull(3)?.toDoubleOrNull()?.toLong(), fields.getOrNull(4)?.toDoubleOrNull()?.toLong(), total))
+                    }
                 }
             }
             requireSuccess(result, "下载失败。")
@@ -212,8 +224,11 @@ class MediaEngine(private val context: Context) {
             if (!id.matches(Regex("[A-Za-z0-9_.-]+")) || !ext.matches(Regex("[a-z0-9]+")) || item.optBoolean("has_drm")) return@mapNotNull null
             val video = item.text("vcodec")
             val audio = item.text("acodec")
-            val stream = Stream(id, item.optInt("height"), video, audio, ext,
-                item.optDouble("abr", item.optDouble("tbr", 0.0)), item.optLong("filesize", item.optLong("filesize_approx")))
+            val height = item.optInt("height")
+            val qn = if (platform == "Bilibili") item.optInt("quality") else 0
+            val tier = if (platform == "Bilibili") biliTier(qn, item.optInt("width"), height) else height
+            val stream = Stream(id, height, video, audio, ext,
+                item.optDouble("abr", item.optDouble("tbr", 0.0)), item.optLong("filesize", item.optLong("filesize_approx")), item.optDouble("fps", 0.0), tier, qualityKey(qn, tier))
             stream.takeIf { it.hasVideo || it.hasAudio }
         }
         check(streams.isNotEmpty()) { "该资源没有可识别的公开音视频流。" }
@@ -224,11 +239,15 @@ class MediaEngine(private val context: Context) {
         }
         return MediaInfo(url, json.text("id"), json.text("title").ifBlank { "未命名媒体" },
             json.text("uploader").ifBlank { json.text("channel") }, platform, thumbnail,
-            json.optLong("duration"), streams.distinctBy { it.id }, collection, fallback)
+            json.optLong("duration"), streams.distinctBy { it.id }, collection, fallback, if (platform == "Bilibili") Bili.access(url) else "")
     }
 
     private fun requireSuccess(result: YoutubeDLResponse, fallback: String) {
+        val warning = result.err.lowercase()
+        if ("only preview format" in warning || "only the preview" in warning || "仅供试看" in warning) error("当前仅有试看，请检查大会员或充电权限。")
         if (result.exitCode != 0) {
+            if ("supporter-only" in warning) error("充电专属，请检查账号与充电档位。")
+            if ("premium members only" in warning) error("大会员专享，请检查账号和会员有效期。")
             val detail = (result.err + "\n" + result.out).lineSequence()
                 .map { it.trim() }.lastOrNull { it.isNotBlank() }
             error(detail?.takeIf { it.length <= 500 } ?: fallback)

@@ -86,7 +86,8 @@ data class Settings(
     val mp3Quality: String = "vbr",
     val concurrency: Int = 2,
     val tree: String = "",
-    val proxy: String = ""
+    val proxy: String = "",
+    @androidx.room.ColumnInfo(defaultValue = "0") val rateLimitBytes: Long = 0
 )
 
 @Dao
@@ -146,7 +147,7 @@ interface CollectorDao {
     @Upsert suspend fun save(settings: Settings)
 }
 
-@Database(entities = [DownloadTask::class, MediaItem::class, MediaGroup::class, Settings::class], version = 3, exportSchema = true)
+@Database(entities = [DownloadTask::class, MediaItem::class, MediaGroup::class, Settings::class], version = 4, exportSchema = true)
 abstract class CollectorDatabase : RoomDatabase() {
     abstract fun dao(): CollectorDao
 
@@ -154,6 +155,11 @@ abstract class CollectorDatabase : RoomDatabase() {
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE download_tasks ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN rateLimitBytes INTEGER NOT NULL DEFAULT 0")
             }
         }
         val MIGRATION_2_3 = object : Migration(2, 3) {

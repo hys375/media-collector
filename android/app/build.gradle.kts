@@ -7,13 +7,14 @@ plugins {
 android {
     namespace = "app.mediacollector.android"
     compileSdk = 37
+    sourceSets["main"].assets.srcDir("../../windows/web/bili")
 
     defaultConfig {
         applicationId = "app.mediacollector.android"
         minSdk = 29
         targetSdk = 37
-        versionCode = 16
-        versionName = "1.4.0"
+        versionCode = 18
+        versionName = "1.4.2"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 

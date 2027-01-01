@@ -490,3 +490,20 @@ dialog::backdrop { background: var(--backdrop); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }
+
+#bili-dialog { width:min(458px, calc(100% - 24px)); padding:22px }
+#bili-dialog p { line-height:1.7; margin:12px 0; color:var(--muted) }
+.bili-actions { display:flex; gap:16px; flex-wrap:wrap; align-items:center; margin-top:20px }
+
+#bili-panel iframe { display:block; width:100%; height:min(440px, 72vh); border:0; border-radius:12px; color-scheme:inherit }
+#bili-dialog:has(iframe) { padding:15px }
+#account-status { overflow-wrap:anywhere }
+
+#bili-dialog.verifying { width:min(552px, calc(100% - 20px)); padding:12px; overflow:hidden }
+#bili-dialog.verifying .dialog-header { margin-bottom:8px; padding-bottom:5px }
+#bili-dialog.verifying #bili-panel iframe { height:min(640px, calc(100dvh - 110px)) }
+.speed-setting { display:grid; gap:6px; margin:0 0 18px }
+.speed-input { display:grid; grid-template-columns:minmax(0, 1fr) 110px; gap:9px }
+.speed-setting small { color:var(--subtle); line-height:1.5 }
+.preferences-row { grid-template-columns:repeat(2, minmax(0,1fr)) }
+@media(max-width:600px) { .preferences-row { grid-template-columns:1fr } }

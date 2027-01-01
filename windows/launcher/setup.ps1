@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Iscc,
     [string]$BuildDirectory
 )
@@ -31,7 +31,7 @@ if (-not $Iscc -or -not (Test-Path -LiteralPath $Iscc)) {
 $scriptPath = Join-Path $PSScriptRoot 'installer.iss'
 if ($BuildDirectory) {
     $source = Join-Path ([IO.Path]::GetFullPath($BuildDirectory)) 'Media Collector'
-    if (-not (Test-Path -LiteralPath $source)) { throw "Full edition build not found: $source" }
+    if (-not (Test-Path -LiteralPath $source)) { throw "Application build not found: $source" }
     & $Iscc "/DAppSource=$source" $scriptPath
 } else {
     & $Iscc $scriptPath

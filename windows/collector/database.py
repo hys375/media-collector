@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .config import ACTIVE, DEFAULTS, ROOT
+from .config import ACTIVE, DEFAULTS, PLATFORMS, ROOT
 
 
 def now() -> str:
@@ -250,7 +251,7 @@ class Database:
             self.insert_media(db, task_id, video, str(path), media_type, timestamp, group_id)
         return task_id
 
-    def insert_media(self, db: sqlite3.Connection, task_id: str, video: dict, path: str,
+    def insert_media(self, db: sqlite3.Connection, task_id: str | None, video: dict, path: str,
                      media_type: str, created: str, group_id: str | None = None) -> None:
         db.execute('''INSERT OR IGNORE INTO media_items
             (id,task_id,media_type,platform,source_url,source_id,title,creator,album,duration,thumbnail,
@@ -261,6 +262,60 @@ class Database:
                     video.get("video_title"), video.get("uploader"), video.get("album"), video.get("duration"),
                     video.get("thumbnail"), video.get("thumbnail_path"), path, Path(path).suffix[1:].lower(),
                     file_size(path), video.get("source_codec"), video.get("source_bitrate"), created, group_id))
+
+    def sync_library(self) -> int:
+        """Restore missing entries from managed output folders. Never remove or overwrite records."""
+        settings = self.settings()
+        candidates = {}
+        for kind, key, extensions in (("video", "download_dir", {".mp4", ".mkv", ".webm", ".flv", ".mov"}),
+                                      ("audio", "audio_dir", {".flac", ".mp3"})):
+            root = Path(settings[key])
+            for platform in (*PLATFORMS, "本地视频"):
+                folder = root / platform
+                try:
+                    if not folder.is_dir() or folder.resolve().parent != root.resolve():
+                        continue
+                    for path in folder.iterdir():
+                        if path.suffix.lower() not in extensions or path.is_symlink() or not path.is_file():
+                            continue
+                        stat = path.stat()
+                        if stat.st_size:
+                            candidates[path.resolve()] = (kind, platform, stat.st_mtime)
+                except (OSError, RuntimeError):
+                    continue
+        if not candidates:
+            return 0
+        added = 0
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            indexed = {Path(r[0]) for r in db.execute("SELECT file_path FROM media_items")}
+            history = {Path(r["file_path"]): dict(r) for r in db.execute("""
+                SELECT d.*, t.group_id, t.source_codec, t.source_bitrate FROM download_files d
+                JOIN download_tasks t ON d.task_id=t.id ORDER BY d.created_at""")}
+            for path, (kind, platform, modified) in candidates.items():
+                if path in indexed or not path.is_file():
+                    continue
+                record = history.get(path)
+                if record is None:
+                    # Only adopt app-style names. A leftover file is not evidence that
+                    # it belongs to any particular task, group or account.
+                    pattern = (r"(.+) \[([\w.-]+)\](?: \(\d+\))?" if kind == "video"
+                               else r"(.+) - ([\w.-]+)(?: \(\d+\))?")
+                    match = re.fullmatch(pattern, path.stem)
+                    if not match or platform == "本地视频":
+                        continue
+                    title, source_id = match.groups()
+                    source = "local:" + uuid4().hex
+                    bv = re.fullmatch(r"(BV[0-9a-zA-Z]{10})(?:_p([1-9]\d*))?", source_id)
+                    if platform == "Bilibili" and bv:
+                        source = "https://www.bilibili.com/video/" + bv[1] + ("?p=" + bv[2] if bv[2] else "")
+                    record = {"video_title": title, "video_id": source_id, "platform": platform,
+                              "canonical_url": source, "created_at": datetime.fromtimestamp(
+                                  modified, timezone.utc).isoformat(timespec="seconds")}
+                self.insert_media(db, record.get("task_id"), record, str(path), kind,
+                                  record["created_at"], record.get("group_id"))
+                added += 1
+        return added
 
     def library(self, filters: dict, query: str, ascending: bool, limit: int, offset: int) -> dict:
         terms, args = [], []

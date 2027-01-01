@@ -10,6 +10,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from . import bili_dns
 from .config import QUALITIES, ffmpeg_dir
 
 HIDDEN_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -75,8 +76,12 @@ def validate_url(url: str, *, resolve_dns: bool = True) -> str:
             addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
         except (OSError, UnicodeError):
             raise MediaError("无法解析网站域名，请检查网址和网络连接。", 502) from None
+        if parsed.scheme == "https" and bili_dns.fallback(host, port, addresses):
+            return url
         if addresses and all(public_ip(item[4][0]) for item in addresses):
             return url
+        if host in bili_dns.HOSTS:
+            raise MediaError("B 站域名无法解析到公网，请检查网络或 hosts 设置。", 502)
     else:
         if public_ip(host):
             return url
@@ -106,6 +111,10 @@ def base_command() -> list[str]:
 def media_error(output: str, *, ffmpeg_missing: bool = False) -> MediaError:
     errors = [line.strip() for line in output.splitlines() if line.lstrip().upper().startswith("ERROR:")]
     message = ("\n".join(errors) or output).lower().replace("’", "'")
+    if "supporter-only" in message or "充电专属" in message:
+        return MediaError("充电专属视频，未获取完整内容。请核对登录账号、充电档位和有效期。", 403)
+    if "premium members only" in message or "bili-preview" in message:
+        return MediaError("大会员专享或仅提供试看，请确认登录及本集观看权限。", 403)
     if "[douyin]" in message and ("fresh cookies" in message or "http error 403" in message):
         return MediaError("抖音拒绝了链接解析。若作品允许保存，请在抖音保存后选择本地视频。", 403)
     if "youtube" in message and any(reason in message for reason in (
@@ -155,6 +164,29 @@ def video_metadata(info: dict, fallback_url: str) -> dict:
             "thumbnail": safe_link(info.get("thumbnail")), "duration": number(info.get("duration"))}
 
 
+BILI_TIERS = {16: 360, 32: 480, 64: 720, 74: 720, 80: 1080, 112: 1080, 116: 1080,
+              120: 2160, 127: 4320}
+BILI_WIDTHS = {640: 360, 852: 480, 854: 480, 1280: 720, 1920: 1080, 2560: 1440, 3840: 2160, 7680: 4320}
+
+
+def bili_tier(item: dict) -> int:
+    # Keep the encoded dimensions intact. QN describes the selectable quality tier.
+    qn = item.get("quality")
+    if qn in BILI_TIERS:
+        return BILI_TIERS[qn]
+    width, height = (int(number(item.get(k)) or 0) for k in ("width", "height"))
+    short = min(width, height) if width and height else height
+    tier = BILI_WIDTHS.get(max(width, height), short)
+    return tier if tier * 2 // 3 <= short <= tier else short
+
+
+BILI_1080 = {112: "1080-high", 116: "1080-fps"}
+
+
+def bili_option(item: dict) -> str:
+    return BILI_1080.get(item.get("quality")) or str(bili_tier(item))
+
+
 def normalize_inspection(info: dict, requested: str, media_type: str = "video") -> dict:
     playlist = isinstance(info.get("entries"), list)
     video = next((item for item in info["entries"] if isinstance(item, dict) and item.get("formats")), None) if playlist else info
@@ -174,15 +206,32 @@ def normalize_inspection(info: dict, requested: str, media_type: str = "video") 
     if (media_type == "video" and not playable) or video.get("is_live"):
         raise MediaError("该视频没有可用的下载格式，录制直播暂不可用。")
     count = number(info.get("playlist_count") or video.get("playlist_count"))
-    heights = sorted({int(item["height"]) for item in playable if number(item.get("height"))}, reverse=True)
     metadata = video_metadata(video, requested)
+    bili = metadata["platform"] == "Bilibili"
+    heights = sorted({bili_tier(item) if bili else int(number(item.get("height")) or 0)
+                      for item in playable} - {0}, reverse=True)
+    fps = {}
+    available = {str(h) for h in heights}
+    if bili:
+        available = {bili_option(item) for item in playable}
+        metadata["access"] = video.get("bili_access")
+        for item in playable:
+            key = bili_option(item)
+            fps[key] = max(fps.get(key, 0), number(item.get("fps")) or 0)
+        metadata["max_fps"] = max((number(item.get("fps")) or 0 for item in playable
+                                   if heights and bili_tier(item) == heights[0]), default=0)
+
+    def quality_label(key, label):
+        rate = fps.get(key)
+        return f"{label} · {rate:g} fps" if rate else label
+
     if media_type == "audio":
         metadata.update(video_title=video.get("track") or metadata["video_title"],
                         uploader=video.get("artist") or metadata["uploader"])
     return {**metadata, "url": requested, "heights": heights, "audio": audio_track,
             "album": video.get("album"),
-            "qualities": [{"value": key, "label": label} for key, label in QUALITIES.items()
-                          if key == "best" or int(key) in heights],
+            "qualities": [{"value": key, "label": quality_label(key, label)} for key, label in QUALITIES.items()
+                          if key == "best" or key in available],
             "playlist_url": requested if playlist and count != 1 else None,
             "playlist_title": str(info.get("title") or "合集")[:1000] if playlist else None,
             "playlist_count": int(count) if playlist and count else None}
@@ -237,10 +286,21 @@ def inspect_video(url: str, media_type: str = "video") -> dict:
     return normalize_inspection(inspect_document(url, "--yes-playlist", "--playlist-items", "1", *format_options), url, media_type)
 
 
-def format_selector(quality: str, merge: bool) -> str:
+def format_selector(quality: str, merge: bool, *, bili: bool = False) -> str:
     if quality not in QUALITIES:
         raise ValueError("Unsupported quality")
     resolution = "" if quality == "best" else f"[height={quality}]"
+    if quality in BILI_1080.values() and not bili:
+        raise MediaError("该画质仅适用于 B 站视频。")
+    if bili and resolution:
+        if quality == "1080-high":
+            resolution = "[quality=112]"
+        elif quality == "1080-fps":
+            resolution = "[quality=116]"
+        else:
+            resolution = f"[bili_tier={quality}]"
+            if quality == "1080":
+                resolution += "[quality!=?112][quality!=?116]"
     combined = f"b{resolution}"
     return f"bv*{resolution}+ba/{combined}" if merge else combined
 
@@ -277,11 +337,13 @@ def download_command(task: dict, staging: Path) -> tuple[list[str], bool]:
         raise MediaError("音乐提取需要 FFmpeg 和 ffprobe，请先检查运行环境。", 503)
     playlist = task["playlist_url"]
     url = validate_url(playlist or task["canonical_url"])
+    host = urlsplit(url).hostname or ""
+    bili = task.get("platform") == "Bilibili" or host in {"bilibili.com", "b23.tv", "bili2233.cn"} or host.endswith((".bilibili.com", ".b23.tv"))
     command = base_command() + [
         "--yes-playlist" if playlist else "--no-playlist", "--abort-on-error", "--no-simulate",
         "--no-overwrites", "--windows-filenames", "--retries", "2", "--fragment-retries", "2",
         "--match-filter", "!is_live", "--no-cache-dir", "--no-mtime", "--newline", "--progress",
-        "--progress-delta", "0.5", "-f", "ba/b" if audio else format_selector(task["quality"], bool(ffmpeg)),
+        "--progress-delta", "0.5", "-f", "ba/b" if audio else format_selector(task["quality"], bool(ffmpeg), bili=bili),
         "--downloader-args", "ffmpeg_i:-protocol_whitelist file,pipe,crypto",
         "-P", str(staging), "-o", ("%(track,title).75B - %(artist,uploader,channel|未知创作者).40B - %(id).32B.%(ext)s"
                                    if audio else "%(title).90B [%(id).60B].%(ext)s"),
@@ -290,9 +352,15 @@ def download_command(task: dict, staging: Path) -> tuple[list[str], bool]:
         "--progress-template", "download:" + structured_template("VC_PROGRESS", EVENT_FIELDS["VC_PROGRESS"]),
         "--progress-template", "postprocess:" + structured_template("VC_PROCESS", EVENT_FIELDS["VC_PROCESS"]),
     ]
+    if task.get("rate_limit_kib"):
+        command += ["--limit-rate", str(task["rate_limit_kib"] * 1024)]
     if ffmpeg:
         command += ["--ffmpeg-location", ffmpeg]
-    if audio:
+    if not audio and bili:
+        command += ["--format-sort-force", "-S", "res,fps,br,quality"]
+        if ffmpeg and task.get("output_format", "mp4") == "mp4":
+            command += ["--merge-output-format", "mp4/mkv"]
+    elif audio:
         command += ["--write-thumbnail"]
     elif task.get("output_format", "mp4") == "mp4":
         command += ["-S", "res,vcodec:h264,acodec:aac,ext:mp4:m4a"]

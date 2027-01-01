@@ -143,6 +143,7 @@ class DownloadManager:
                 raise MediaError("磁盘可用空间不足，请释放空间或更换保存目录。", 507)
             with tempfile.TemporaryDirectory(prefix=".vc-", dir=target) as folder:
                 stage = Path(folder)
+                task["rate_limit_kib"] = settings.get("rate_limit_kib", 0)
                 command, ffmpeg_missing = download_command(task, stage)
                 errors = deque(maxlen=12)
                 process = None

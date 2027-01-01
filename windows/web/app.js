@@ -8,7 +8,7 @@ const statuses = {pending: "等待中", inspecting: "准备中", queued: "排队
 const pages = {home: "首页", tasks: "下载任务", history: "媒体资料库", settings: "设置"};
 const activeStatuses = new Set(["pending", "inspecting", "queued", "downloading", "processing"]);
 const retryable = new Set(["failed", "cancelled", "interrupted"]);
-const qualityLabels = {best: "最佳可用", "1080": "1080P", "720": "720P", "480": "480P"};
+const qualityLabels = {best: "最佳可用", "4320": "8K", "2160": "4K", "1440": "1440P", "1080-high": "1080P 高码率（大会员）", "1080-fps": "1080P 高帧率", "1080": "1080P", "720": "720P", "480": "480P", "360": "360P"};
 const limit = 20;
 const offsets = {tasks: 0, history: 0};
 const selections = {
@@ -277,12 +277,14 @@ function showPreview(video) {
   const information = element("div");
   information.append(element("span", "badge platform", platform(video.platform)));
   information.append(element("h3", "", video.video_title));
-  const metadata = [video.uploader || "未知作者", video.duration != null ? clock(video.duration) : null,
-    !isAudio && video.heights.length ? `最高 ${video.heights[0]}P` : null].filter(Boolean);
+  const metadata = [video.access, video.uploader || "未知作者", video.duration != null ? clock(video.duration) : null,
+    !isAudio && video.heights.length ? `最高 ${video.heights[0]}P${video.max_fps ? " · " + video.max_fps + " fps" : ""}` : null].filter(Boolean);
   information.append(element("p", "video-meta", metadata.join(" · ")));
 
   const controls = element("div", "preview-controls");
-  const quality = selectControl("下载清晰度", video.qualities, latestSettings?.default_quality);
+  const preferred = latestSettings?.default_quality;
+  const quality = selectControl("下载清晰度", video.qualities,
+    preferred?.startsWith("1080") && !video.qualities.some(q => q.value === preferred) ? "1080" : preferred);
   const format = selectControl("输出格式", [{label:"MP3",value:"mp3"},{label:"FLAC",value:"flac"}], latestSettings?.default_audio_format);
   const audioQuality = selectControl("MP3 质量", [{label:"高质量 VBR",value:"vbr"},{label:"320 kbps",value:"320"}], latestSettings?.default_audio_quality);
   const guidance = element("p", "video-meta audio-guidance");
@@ -1110,6 +1112,11 @@ function setSettings(settings, fill = false) {
     $("audio-dir").value = settings.audio_dir;
     $("default-quality").value = settings.default_quality;
     $("max-concurrent").value = settings.max_concurrent;
+    const kib = settings.rate_limit_kib || 0;
+    const unit = kib > 0 && kib < 1024 ? 1 : 1024;
+    $("rate-unit").value = String(unit);
+    $("rate-limit").max = 1048576 / unit;
+    $("rate-limit").value = kib / unit;
     $("default-video-format").value = settings.default_video_format;
     $("default-audio-format").value = settings.default_audio_format;
     $("default-audio-quality").value = settings.default_audio_quality;
@@ -1192,12 +1199,28 @@ function bindFolderPickers() {
 
 bindFolderPickers();
 
+$("rate-unit").onchange = () => {
+  $("rate-limit").max = 1048576 / Number($("rate-unit").value);
+};
+$("library-sync").onclick = async () => {
+  $("library-sync").disabled = true;
+  try {
+    const result = await api("/library/sync", "POST");
+    offsets.history = 0;
+    reload();
+    notify(result.added ? `已补录 ${result.added} 条本地媒体记录` : "未发现需要补录的媒体");
+  } catch (error) { notify(error.message, true); }
+  finally { $("library-sync").disabled = false; }
+};
+
 $("settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("save-settings").disabled = true;
   showError("settings-error");
   try {
-    setSettings(await api("/settings", "PUT", {download_dir: $("download-dir").value, audio_dir: $("audio-dir").value,
+    const rate = $("rate-limit").valueAsNumber * Number($("rate-unit").value);
+    if (rate > 0 && rate < 1) throw new Error("最低限速为 1 KiB/s，填 0 可关闭限速。");
+    setSettings(await api("/settings", "PUT", {rate_limit_kib: Math.round(rate), download_dir: $("download-dir").value, audio_dir: $("audio-dir").value,
       default_quality: $("default-quality").value, max_concurrent: $("max-concurrent").valueAsNumber,
       default_video_format: $("default-video-format").value, default_audio_format: $("default-audio-format").value,
       default_audio_quality: $("default-audio-quality").value}), true);
@@ -1285,3 +1308,65 @@ async function pollRefresh() {
   finally { setTimeout(pollRefresh, document.hidden ? 5000 : 1000); }
 }
 pollRefresh();
+
+let accountRevision = 0, accountState = "guest";
+function openBiliLogin() {
+  $("bili-summary").hidden = true;
+  $("bili-title").textContent = "登录 B 站";
+  const form = document.createElement("iframe");
+  form.title = "扫码、短信验证码或密码登录";
+  form.src = "/assets/bili/index.html?v=5";
+  $("bili-panel").replaceChildren(form);
+}
+async function updateBili(logout = false) {
+  const rev = ++accountRevision;
+  try {
+    const info = logout ? await api("/bili/logout", "POST") : await api("/bili/status");
+    if (rev !== accountRevision) return;
+    accountState = info.state;
+    const label = {guest:"未登录", expired:"登录已失效，请重新登录",
+      offline:"暂时无法验证账号，请检查网络后刷新", active:info.name + (info.vip ? " · 大会员" : " · 已登录")}[info.state];
+    $("bili-state").textContent = label;
+    $("account-status").textContent = "B 站 · " + label;
+    $("bili-account").textContent = info.state === "guest" ? "登录 B 站" : "管理账号";
+    $("bili-logout").hidden = info.state === "guest";
+    if (logout) {
+      if (currentVideo?.platform === "Bilibili") clearPreview();
+      $("bili-dialog").close();
+    }
+  } catch (error) {
+    if (rev !== accountRevision) return;
+    $("bili-state").textContent = error.message;
+    $("account-status").textContent = error.message;
+  }
+}
+$("bili-account").onclick = () => {
+  $("bili-dialog").showModal();
+  if (accountState === "guest") openBiliLogin();
+  else updateBili();
+};
+$("bili-dialog").onclose = () => {
+  $("bili-dialog").classList.remove("verifying");
+  $("bili-panel").replaceChildren();
+  $("bili-summary").hidden = false;
+  $("bili-title").textContent = "B 站账号";
+};
+window.addEventListener("message", event => {
+  const form = $("bili-panel").firstElementChild;
+  if (!form || event.source !== form.contentWindow || event.origin !== location.origin) return;
+  if (event.data === "collector-verify-start" || event.data === "collector-verify-end") {
+    $("bili-dialog").classList.toggle("verifying", event.data === "collector-verify-start");
+    return;
+  }
+  if (event.data !== "collector-signed-in") return;
+  $("bili-dialog").close();
+  if (currentVideo?.platform === "Bilibili") clearPreview();
+  accountState = "offline";
+  $("account-status").textContent = "正在验证账号…";
+  updateBili();
+});
+$("bili-close").onclick = () => $("bili-dialog").close();
+$("bili-login").onclick = openBiliLogin;
+$("bili-refresh").onclick = () => updateBili();
+$("bili-logout").onclick = () => updateBili(true);
+updateBili();

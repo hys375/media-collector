@@ -1,5 +1,6 @@
 package app.mediacollector.android.ui
 
+import app.mediacollector.android.engine.preferredQuality
 import android.app.Application
 import android.content.Context
 import android.net.Uri
@@ -68,6 +69,10 @@ class CollectorViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun accountChanged() {
+        if (_home.value.info?.platform == "Bilibili" || _home.value.parsing) input(_home.value.input)
+    }
+
     fun receive(text: String) { input(text); navigation.trySend("home") }
 
     fun tasksRequested() { navigation.trySend("tasks") }
@@ -111,7 +116,7 @@ class CollectorViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val proxy = settings.value.proxy
                 val info = app.engine.inspect(value, proxy)
-                val height = settings.value.height.takeIf { it in info.heights } ?: 0
+                val height = preferredQuality(settings.value.height, info.heights)
                 _home.update { it.copy(info = info, parsing = false, height = height, format = settings.value.audioFormat) }
                 val image = app.storage.preview(info, proxy)
                 _home.update { if (it.info == info) it.copy(cover = image) else it }
