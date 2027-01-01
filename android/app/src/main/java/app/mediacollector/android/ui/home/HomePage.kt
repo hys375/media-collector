@@ -68,7 +68,7 @@ internal fun HomePage(state: HomeState, groups: List<MediaGroup>, model: Collect
                     }
                 } else {
                     OutlinedTextField(value = state.input, onValueChange = model::input, label = { Text("视频链接、BV 号或 AV 号") },
-                    placeholder = { Text("粘贴分享文案、链接或 BV/AV 号") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp), isError = state.error.isNotBlank(),
                     trailingIcon = {
                         if (state.input.isNotEmpty()) IconButton(onClick = { model.input("") }) { Icon(Icons.Outlined.Close, "清空链接") }
