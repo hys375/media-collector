@@ -28,6 +28,29 @@ class BiliTests(unittest.TestCase):
             self.assertFalse(bili_dns.fallback("api.bilibili.com", 80, rows))
             answers.assert_called_once()
 
+    def test_cdn_dns_scope(self):
+        host = "cn-hbwh-fx-01-07.bilivideo.com"
+        def row(ip):
+            return (2, 1, 0, "", (ip, 443))
+        rows = [row("127.73.0.47")]
+        with patch.object(bili_dns, "public_answers", return_value=("210.42.68.8",)) as answers:
+            self.assertEqual(bili_dns.fallback(host, 443, rows), ("210.42.68.8",))
+            for other in ("api.bilibili.com", "fakebilivideo.com", host + ".example.org", "x.hdslb.com"):
+                self.assertFalse(bili_dns.fallback(other, 443, rows))
+            self.assertFalse(bili_dns.fallback(host, 80, rows))
+            self.assertFalse(bili_dns.fallback(host, 443, rows + [row("10.0.0.1")]))
+            self.assertFalse(bili_dns.fallback(host, 443, [row("127.0.0.1")]))
+            answers.assert_called_once()
+        with patch.object(bili_dns, "public_answers", return_value=()), patch("socket.getaddrinfo", return_value=rows):
+            with self.assertRaisesRegex(media.MediaError, "视频节点"):
+                media.validate_url("https://" + host)
+
+    def test_multiline_download_error(self):
+        for reason, expected in (("Unsafe media destination", "内网"), ("Bili CDN DNS failed", "视频节点"),
+                                 ("Cannot resolve media destination", "域名")):
+            lines = ["ERROR: ", "[download] Got error: " + reason + ". Giving up after 2 retries"]
+            self.assertIn(expected, str(media.media_error("\n".join(filter(media.error_line, lines)))))
+
     def test_widescreen_tiers(self):
         rows = [(80, 1920, 886), (64, 1280, 590), (32, 854, 394), (16, 640, 294)]
         formats = [dict(quality=q, width=x, height=y, fps=30, url=URL, acodec="aac", vcodec="avc1")

@@ -17,6 +17,8 @@ def require_public(url: str) -> None:
     try:
         validate_url(url)
     except MediaError as exc:
+        if exc.status_code == 502 and bili_dns.video_cdn(urlsplit(url).hostname):
+            raise TransportError("Bili CDN DNS failed") from None
         if exc.status_code == 502:
             raise TransportError("Cannot resolve media destination") from None
         raise TransportError("Unsafe media destination") from None
@@ -131,7 +133,7 @@ def run() -> None:
 
     def scoped_proxy(url, proxies):
         parsed = urlsplit(url)
-        if parsed.scheme == "https" and parsed.hostname in bili_dns.HOSTS:
+        if parsed.scheme == "https" and (parsed.hostname in bili_dns.HOSTS or bili_dns.video_cdn(parsed.hostname)):
             rows = bili_dns.SYSTEM_LOOKUP(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
             if bili_dns.fallback(parsed.hostname, parsed.port or 443, rows):
                 return None

@@ -15,7 +15,7 @@ from pathlib import Path
 from . import audio
 from .config import ACTIVE, MAX_WORKERS, RETRYABLE
 from .database import Database, now
-from .media import HIDDEN_WINDOW, PROCESS_OPTIONS, MediaError, download_command, media_error, number, parse_event, video_metadata
+from .media import HIDDEN_WINDOW, PROCESS_OPTIONS, MediaError, download_command, error_line, media_error, number, parse_event, video_metadata
 
 logger = logging.getLogger("collector")
 
@@ -158,7 +158,7 @@ class DownloadManager:
                             event = parse_event(line)
                             if event:
                                 self.apply_event(task, run, stage, *event)
-                            elif line.startswith("ERROR:"):
+                            elif error_line(line):
                                 errors.append(line[:3000])
                     code = process.wait()
                 finally:

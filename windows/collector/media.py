@@ -80,6 +80,8 @@ def validate_url(url: str, *, resolve_dns: bool = True) -> str:
             return url
         if addresses and all(public_ip(item[4][0]) for item in addresses):
             return url
+        if bili_dns.video_cdn(host):
+            raise MediaError("B 站视频节点未解析到公网地址，请检查 DNS 或代理设置后重试。", 502)
         if host in bili_dns.HOSTS:
             raise MediaError("B 站域名无法解析到公网，请检查网络或 hosts 设置。", 502)
     else:
@@ -108,9 +110,18 @@ def base_command() -> list[str]:
             "--no-colors", "--socket-timeout", "15"]
 
 
+def error_line(line: str) -> bool:
+    # yt-dlp can put the reason on a separate line after an empty ERROR: header.
+    return line.lstrip().lower().startswith(("error:", "[download] got error:", "[download] error:"))
+
+
 def media_error(output: str, *, ffmpeg_missing: bool = False) -> MediaError:
-    errors = [line.strip() for line in output.splitlines() if line.lstrip().upper().startswith("ERROR:")]
+    errors = [line.strip() for line in output.splitlines() if error_line(line)]
     message = ("\n".join(errors) or output).lower().replace("’", "'")
+    if "bili cdn dns failed" in message:
+        return MediaError("B 站视频节点未解析到公网地址，下载已停止。请检查 DNS 或代理设置后重试。", 502)
+    if "cannot resolve media destination" in message:
+        return MediaError("无法解析媒体服务器域名，请检查网络和 DNS 设置后重试。", 502)
     if "supporter-only" in message or "充电专属" in message:
         return MediaError("充电专属视频，未获取完整内容。请核对登录账号、充电档位和有效期。", 403)
     if "premium members only" in message or "bili-preview" in message:
@@ -142,7 +153,7 @@ def media_error(output: str, *, ffmpeg_missing: bool = False) -> MediaError:
     for phrases, translated, code in rules:
         if any(phrase in message for phrase in phrases):
             return MediaError(translated, code)
-    return MediaError("网站未返回可下载的视频。请确认链接仍可播放，并更新 yt-dlp 后重试。")
+    return MediaError("未能获取视频，下载工具未提供可识别的原因。请重新解析链接后重试。")
 
 
 def number(value) -> float | int | None:

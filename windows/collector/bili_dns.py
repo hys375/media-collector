@@ -2,6 +2,7 @@
 import http.client
 import ipaddress
 import json
+import re
 import socket
 import time
 from functools import lru_cache
@@ -36,6 +37,14 @@ def public_answers(host, minute):
         conn.close()
 
 
+CDN_LOOPBACK = ipaddress.ip_network("127.73.0.0/16")
+
+
+def video_cdn(host):
+    return isinstance(host, str) and bool(re.fullmatch(
+        r"(?:[a-z0-9-]{1,63}[.])+bilivideo[.](?:com|cn)", host.lower()))
+
+
 def fallback(host, port, rows):
     if not isinstance(host, str) or port != 443 or not rows:
         return ()
@@ -43,7 +52,10 @@ def fallback(host, port, rows):
     if host not in HOSTS and not (host.endswith((".bilivideo.com", ".bilivideo.cn", ".hdslb.com"))
                                   and all(c in "abcdefghijklmnopqrstuvwxyz0123456789.-" for c in host)):
         return ()
-    if not all(r[4][0] == "127.0.0.2" or ipaddress.ip_address(r[4][0]) in FAKE for r in rows):
+    # Only the video CDN gets the extra resolver fallback. Never dial a loopback address.
+    cdn = video_cdn(host)
+    if not all(r[4][0] == "127.0.0.2" or ipaddress.ip_address(r[4][0]) in FAKE
+               or (cdn and ipaddress.ip_address(r[4][0]) in CDN_LOOPBACK) for r in rows):
         return ()
     return public_answers(host, int(time.monotonic() / 60))
 
