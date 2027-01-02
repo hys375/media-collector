@@ -38,20 +38,30 @@ internal fun LibraryPage(items: List<MediaItem>, groups: List<MediaGroup>, model
     var deleting by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var editingItem by remember { mutableStateOf<MediaItem?>(null) }
     var managingGroups by remember { mutableStateOf(false) }
-    val shown = items.filter { item ->
-        (query.isBlank() || item.title.contains(query.trim(), true)) &&
-            (mediaKind.isEmpty() || (mediaKind == "audio") == item.audio) &&
-            (platform == "" || item.platform == platform) &&
-            when (groupFilter) {
-                "" -> true
-                UNGROUPED -> item.groupId == null
-                else -> item.groupId == groupFilter
-            }
-    }.let { if (newest) it else it.asReversed() }
-    val selectableIds = shown.map { it.id }.toSet()
+    val platforms = remember(items) {
+        listOf("" to "全部") + items.map { it.platform }.distinct().sorted().map { it to it }
+    }
+    val shown = remember(items, query, mediaKind, platform, groupFilter, newest) {
+        val term = query.trim()
+        val filtered = if (term.isEmpty() && mediaKind.isEmpty() && platform.isEmpty() && groupFilter.isEmpty()) items
+        else items.filter { item ->
+            (term.isEmpty() || item.title.contains(term, true)) &&
+                (mediaKind.isEmpty() || (mediaKind == "audio") == item.audio) &&
+                (platform.isEmpty() || item.platform == platform) &&
+                when (groupFilter) {
+                    "" -> true
+                    UNGROUPED -> item.groupId == null
+                    else -> item.groupId == groupFilter
+                }
+        }
+        if (newest) filtered else filtered.asReversed()
+    }
+    val selectableIds = remember(shown, editing) {
+        if (editing) shown.mapTo(mutableSetOf()) { it.id } else emptySet()
+    }
     val allSelected = selectableIds.isNotEmpty() && selected.containsAll(selectableIds)
 
-    LaunchedEffect(shown, editing) {
+    LaunchedEffect(selectableIds, editing) {
         if (editing) selected = selected.intersect(selectableIds)
     }
     LaunchedEffect(groups) {
@@ -84,7 +94,7 @@ internal fun LibraryPage(items: List<MediaItem>, groups: List<MediaGroup>, model
             Panel {
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("搜索标题") })
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Choice("平台", platform, listOf("" to "全部") + items.map { it.platform }.distinct().sorted().map { it to it },
+                    Choice("平台", platform, platforms,
                         { platform = it }, Modifier.weight(1f))
                     Choice("格式", mediaKind, listOf("" to "全部", "video" to "视频", "audio" to "音频"),
                         { mediaKind = it }, Modifier.weight(1f))
@@ -116,7 +126,7 @@ internal fun LibraryPage(items: List<MediaItem>, groups: List<MediaGroup>, model
             if (items.isEmpty()) Empty("暂无媒体", "下载完成后，文件会自动出现在资料库。")
             else Empty("没有匹配文件", "请调整搜索词或筛选条件。")
         }
-        items(shown, key = { it.id }) { item ->
+        items(shown, key = { it.id }, contentType = { "media" }) { item ->
             Panel {
                 Row(Modifier.fillMaxWidth().clickable { if (editing) toggle(item.id) else detail = item }, horizontalArrangement = Arrangement.spacedBy(11.dp),
                     verticalAlignment = Alignment.CenterVertically) {

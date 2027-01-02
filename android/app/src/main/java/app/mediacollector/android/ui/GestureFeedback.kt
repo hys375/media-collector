@@ -1,10 +1,14 @@
 package app.mediacollector.android.ui
 
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -62,10 +66,25 @@ internal fun MediaPager(state: PagerState, modifier: Modifier, userScrollEnabled
     val settleThreshold = with(LocalDensity.current) { .75.dp.toPx() }
     val fling = PagerDefaults.flingBehavior(state = state, snapAnimationSpec = spring(
         dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 320f, visibilityThreshold = settleThreshold))
+    // Warm the four fixed tabs one at a time, only after the pager has been idle.
+    val retained = remember(state) { mutableIntStateOf(1) }
+    val context = LocalContext.current
+    val lowRam = remember(context) {
+        context.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true
+    }
+    LaunchedEffect(state, lowRam) {
+        if (lowRam) return@LaunchedEffect
+        snapshotFlow { state.isScrollInProgress }.collectLatest { moving ->
+            if (!moving) while (retained.intValue < state.pageCount - 1) {
+                delay(450)
+                if (!state.isScrollInProgress) retained.intValue++ else break
+            }
+        }
+    }
     CompositionLocalProvider(LocalViewConfiguration provides pagerConfiguration) {
         HorizontalPager(state = state, modifier = modifier.nestedScroll(dragMotion).preferredFrameRate(FrameRateCategory.High),
             userScrollEnabled = userScrollEnabled,
-            key = key, beyondViewportPageCount = 1, flingBehavior = fling, overscrollEffect = null) { page ->
+            key = key, beyondViewportPageCount = retained.intValue, flingBehavior = fling, overscrollEffect = null) { page ->
             // Grids and text fields retain the system's own gesture thresholds.
             CompositionLocalProvider(LocalViewConfiguration provides system) {
                 Box(Modifier.fillMaxSize().graphicsLayer { translationX = dragMotion.offset }) { content(page) }
@@ -92,31 +111,26 @@ internal class HorizontalDragMotion(private val scope: CoroutineScope, private v
         val durationScale = scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
         if (durationScale == 0f) return Offset.Zero
 
-        // Spread only large input batches over several display frames. Keep the pager's drag and snap state native.
+        // Only smooth batched motion. Keep one frame loop and bound visual lag on fast swipes.
         val excess = movement - movement.coerceIn(-immediateDistance, immediateDistance)
-        val start = if (movement * offset > 0f) offset - sign(offset) * minOf(abs(offset), abs(movement)) else offset
-        val correction = start - excess
-        if (correction != offset) {
-            settling?.cancel()
-            translation.floatValue = correction
-            if (correction != 0f) settling = scope.launch { decayCorrection(correction, durationScale) }
-        }
-        return Offset.Zero
-    }
-
-    private suspend fun decayCorrection(initial: Float, durationScale: Float) {
-        val durationNanos = 72_000_000f * durationScale
-        var elapsedNanos = 0f
-        var previousFrame = withFrameNanos { it }
-        while (elapsedNanos < durationNanos) {
-            withFrameNanos { frame ->
-                // A late frame should not consume the rest of the correction in one jump.
-                elapsedNanos += (frame - previousFrame).coerceIn(0L, 20_000_000L)
-                previousFrame = frame
-                val progress = (elapsedNanos / durationNanos).coerceAtMost(1f)
-                translation.floatValue = initial * (1f - FastOutSlowInEasing.transform(progress))
+        val limit = immediateDistance * 2f
+        val previous = if (movement * offset > 0f) 0f else offset
+        val correction = (previous - excess).coerceIn(-limit, limit)
+        if (correction != offset) translation.floatValue = correction
+        if (correction != 0f && settling?.isActive != true) {
+            settling = scope.launch {
+                var last = withFrameNanos { it }
+                while (offset != 0f) {
+                    withFrameNanos { now ->
+                        val elapsed = (now - last).coerceAtLeast(0L)
+                        last = now
+                        val next = offset * (1f - elapsed / (40_000_000f * durationScale)).coerceIn(0f, .85f)
+                        translation.floatValue = if (abs(next) < 1f) 0f else next
+                    }
+                }
             }
         }
+        return Offset.Zero
     }
 
     fun clear() {
@@ -190,7 +204,7 @@ internal class PageEdgeStretch(private val scope: CoroutineScope, private val gr
             val consumed = performScroll(available)
             val remaining = available.y - consumed.y
             val edgePull = if (abs(remaining) >= .5f && atEdge(remaining)) remaining else 0f
-            pullDistance += edgePull
+            pullDistance = (pullDistance + edgePull).coerceIn(-limit * 3f, limit * 3f)
             stretch.floatValue = limit * pullDistance / (limit + abs(pullDistance))
             return consumed + Offset(0f, unwind + edgePull)
         }

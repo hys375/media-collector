@@ -3,6 +3,8 @@ package app.mediacollector.android.ui
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -49,12 +51,14 @@ private val coverCache = object : LruCache<CoverKey, Bitmap>(8 * 1024 * 1024) {
     override fun sizeOf(key: CoverKey, value: Bitmap): Int = value.allocationByteCount
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PageGrid(largeLayout: Boolean, twoColumns: Boolean = true, content: LazyGridScope.() -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val columns = if (largeLayout && twoColumns && maxWidth >= 704.dp) 2 else 1
         val spacing = if (largeLayout) 16.dp else 12.dp
-        val grid = rememberLazyGridState()
+        val window = remember { LazyLayoutCacheWindow(ahead = 180.dp, behind = 160.dp) }
+        val grid = rememberLazyGridState(cacheWindow = window)
         val stretch = rememberPageEdgeStretch(grid)
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
@@ -109,7 +113,7 @@ internal fun StateLabel(state: Stage) {
 
 @Composable
 internal fun Cover(path: String, modifier: Modifier = Modifier, thumbnail: Boolean = false) {
-    val size = if (thumbnail) with(LocalDensity.current) { 112.dp.roundToPx() } else 0
+    val size = if (thumbnail) with(LocalDensity.current) { 72.dp.roundToPx() } else 0
     val bitmap by key(path, size) {
         produceState<Bitmap?>(null) {
             if (path.isNotBlank()) value = withContext(Dispatchers.IO) {

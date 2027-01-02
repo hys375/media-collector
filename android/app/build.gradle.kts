@@ -13,7 +13,7 @@ android {
         applicationId = "app.mediacollector.android"
         minSdk = 29
         targetSdk = 37
-        versionCode = 18
+        versionCode = 19
         versionName = "1.4.2"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

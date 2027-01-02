@@ -94,7 +94,7 @@ private fun CollectorNavigation(model: CollectorViewModel, requestDownload: () -
     LaunchedEffect(model) { model.messages.collect { messages.showSnackbar(it, withDismissAction = true) } }
     LaunchedEffect(model, pager) {
         snapshotFlow { tabs[pager.settledPage].first == "settings" }.collect { selected ->
-            if (selected) model.refreshEnvironment()
+            if (selected) model.settingsOpened()
         }
     }
     Scaffold(
@@ -134,7 +134,7 @@ private fun CollectorNavigation(model: CollectorViewModel, requestDownload: () -
                     "settings" -> {
                         val settings by model.settings.collectAsStateWithLifecycle()
                         val env by model.environment.collectAsStateWithLifecycle()
-                        SettingsPage(settings, env, model, selectFolder, allowLocalProxy, isTablet, largeLayout, sidebar)
+                        SettingsPage(settings, env, model, pager.settledPage == page, selectFolder, allowLocalProxy, isTablet, largeLayout, sidebar)
                     }
                 }
             }

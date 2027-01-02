@@ -28,7 +28,7 @@ import app.mediacollector.android.data.Settings
 import app.mediacollector.android.ui.*
 
 @Composable
-internal fun SettingsPage(saved: Settings, environment: Environment, model: CollectorViewModel,
+internal fun SettingsPage(saved: Settings, environment: Environment, model: CollectorViewModel, active: Boolean,
                           selectFolder: () -> Unit, allowLocalProxy: () -> Unit,
                           isTablet: Boolean, largeLayout: Boolean, sidebar: Boolean) {
     var height by rememberSaveable(saved.height) { mutableIntStateOf(saved.height) }
@@ -49,23 +49,25 @@ internal fun SettingsPage(saved: Settings, environment: Environment, model: Coll
     val context = LocalContext.current
     var revision by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf("正在检查…") }
-    var signed by remember { mutableStateOf(Bili.token() != null) }
+    var signed by remember { mutableStateOf<Boolean?>(null) }
     val login = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         model.accountChanged()
         revision++
     }
-    LaunchedEffect(revision) {
-        signed = Bili.token() != null
-        status = withContext(Dispatchers.IO) { Bili.account() }
+    LaunchedEffect(revision, active) {
+        if (!active) return@LaunchedEffect
+        val hasToken = withContext(Dispatchers.IO) { Bili.token() != null }
+        signed = hasToken
+        status = if (hasToken) withContext(Dispatchers.IO) { Bili.account() } else "未登录"
     }
     PageGrid(largeLayout) {
         fullWidthItem { Heading("设置") }
         fullWidthItem {
             Panel {
                 Text("B 站账号 · $status", style = MaterialTheme.typography.titleMedium)
-                if (!signed) Text("在应用内扫码、输入短信验证码或使用密码登录。", color = Secondary)
+                if (signed == false) Text("在应用内扫码、输入短信验证码或使用密码登录。", color = Secondary)
                 Row {
-                    if (signed) {
+                    if (signed == true) {
                         TextButton(onClick = { revision++ }) { Text("刷新状态") }
                         TextButton(onClick = {
                             Bili.logout {
@@ -73,7 +75,7 @@ internal fun SettingsPage(saved: Settings, environment: Environment, model: Coll
                                 revision++
                             }
                         }) { Text("退出登录") }
-                    } else Button(onClick = { login.launch(Intent(context, BiliLoginActivity::class.java)) }) {
+                    } else if (signed == false) Button(onClick = { login.launch(Intent(context, BiliLoginActivity::class.java)) }) {
                         Text("登录 B 站")
                     }
                 }

@@ -263,6 +263,15 @@ class CollectorViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun directoryLabel(tree: String): String = app.storage.treeLabel(tree)
 
+    fun settingsOpened() {
+        // Avoid launching Python and FFprobe on each swipe back to Settings.
+        if (environment.value.extractor.isBlank()) refreshEnvironment()
+        else viewModelScope.launch {
+            val space = runCatching { app.storage.freeSpace() }.getOrNull()
+            environment.update { it.copy(space = space) }
+        }
+    }
+
     fun refreshEnvironment() {
         if (environment.value.checking) return
         environment.value = environment.value.copy(checking = true)

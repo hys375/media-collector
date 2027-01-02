@@ -25,18 +25,21 @@ internal fun TasksPage(tasks: List<DownloadTask>, groups: List<MediaGroup>, mode
     var deleting by remember { mutableStateOf<List<DownloadTask>>(emptyList()) }
     var managingGroups by remember { mutableStateOf(false) }
     var pickingGroup by remember { mutableStateOf(false) }
-    val grouped = tasks.filter { task ->
-        when (groupFilter) {
-            "" -> true
-            UNGROUPED -> task.groupId == null
-            else -> task.groupId == groupFilter
+    val visible = remember(tasks, groupFilter, onlyActive) {
+        if (groupFilter.isEmpty() && !onlyActive) tasks else tasks.filter { task ->
+            (!onlyActive || task.state.active) && when (groupFilter) {
+                "" -> true
+                UNGROUPED -> task.groupId == null
+                else -> task.groupId == groupFilter
+            }
         }
     }
-    val visible = if (onlyActive) grouped.filter { it.state.active } else grouped
-    val selectableIds = visible.filter { !it.state.active }.map { it.id }.toSet()
+    val selectableIds = remember(visible, editing) {
+        if (editing) visible.asSequence().filterNot { it.state.active }.map { it.id }.toSet() else emptySet()
+    }
     val allSelected = selectableIds.isNotEmpty() && selected.containsAll(selectableIds)
 
-    LaunchedEffect(visible, editing) {
+    LaunchedEffect(selectableIds, editing) {
         if (editing) selected = selected.intersect(selectableIds)
     }
     LaunchedEffect(groups) {
@@ -108,7 +111,7 @@ internal fun TasksPage(tasks: List<DownloadTask>, groups: List<MediaGroup>, mode
             }
         }
         if (visible.isEmpty()) fullWidthItem { Empty("暂无任务", "在首页解析链接后，下载任务会显示在这里。") }
-        items(visible, key = { it.id }) { task ->
+        items(visible, key = { it.id }, contentType = { "task" }) { task ->
             Panel {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (editing) {
